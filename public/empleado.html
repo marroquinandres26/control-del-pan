@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Registrar empleado · Control del Pan</title>
+<link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+<a class="skip" href="#contenido">Saltar al contenido</a>
+<header class="top"><div class="top-in"><a class="brand" href="inventario.html"><img src="img/logo.png" alt="Distribuciones Guerrero"><span>Control del Pan</span></a>
+<button class="menu-btn" type="button" aria-expanded="false" aria-controls="menu">Menú</button></div><nav class="main" id="menu" aria-label="Principal"><ul><li><a href="inventario.html">Inventario</a></li><li><a href="lote.html">Registrar lote</a></li><li><a href="movimiento.html">Movimientos</a></li><li><a href="pedido.html">Pedidos</a></li><li><a href="empleado.html" aria-current="page">Empleados</a></li><li><a href="index.html">Cerrar sesión</a></li></ul></nav>
+</header>
+<main id="contenido">
+
+<p class="crumb">Empleados › Registrar empleado</p>
+<h1>Registrar empleado</h1>
+<p class="lead">Los campos con * son obligatorios.</p>
+<div id="summary" class="alert" role="alert" hidden><b class="ic" aria-hidden="true">!</b><p><strong>El registro no se guardó.</strong> Hay 3 campos por corregir.</p></div>
+<div id="ok" class="alert" role="status" tabindex="-1" hidden><b class="ic" aria-hidden="true">✓</b><p><strong>Empleado registrado.</strong></p></div>
+<form class="card form2" data-validate novalidate>
+ <div class="field" data-rules="req" data-msg-req="Escriba los nombres."><label for="nom">Nombres *</label><input id="nom" autocomplete="given-name" placeholder="Ej. Andrés Mauricio"><p class="msg" role="alert"></p></div>
+ <div class="field" data-rules="req" data-msg-req="Escriba los apellidos." data-demo="Escriba los apellidos."><label for="ape">Apellidos *</label><input id="ape" autocomplete="family-name" placeholder="Ej. Aguilar Marroquín"><p class="msg" role="alert"></p></div>
+ <div class="field" data-rules="req,cedula" data-msg-req="Escriba la cédula." data-msg-cedula="La cédula debe tener entre 6 y 10 dígitos, sin puntos ni espacios." data-demo="La cédula debe tener entre 6 y 10 dígitos, sin puntos ni espacios."><label for="ced">Cédula de ciudadanía *</label><input id="ced" inputmode="numeric" placeholder="Solo números" aria-describedby="hc"><p class="hint" id="hc">6 a 10 dígitos, sin puntos.</p><p class="msg" role="alert"></p></div>
+ <div class="field" data-rules="req,adult" data-msg-req="Indique la fecha de nacimiento." data-msg-adult="El empleado debe ser mayor de 18 años." data-demo="El empleado debe ser mayor de 18 años."><label for="fn">Fecha de nacimiento *</label><input id="fn" type="date"><p class="msg" role="alert"></p></div>
+ <div class="field" data-rules="req" data-msg-req="Seleccione el cargo."><label for="car">Cargo *</label><select id="car"><option value="">Seleccione…</option><option>Administrador</option><option>Almacenista</option><option>Vendedor</option></select><p class="msg" role="alert"></p></div>
+ <div class="field" data-rules="req,email" data-msg-req="Escriba el correo." data-msg-email="Escriba un correo válido."><label for="cor">Correo electrónico *</label><input id="cor" type="email" autocomplete="email" placeholder="nombre@empresa.com"><p class="msg" role="alert"></p></div>
+ <div class="actions full"><a class="btn sec" href="inventario.html">Cancelar</a><button class="btn pri" type="submit">Guardar empleado</button></div>
+</form>
+</main>
+<script src="js/app.js"></script>
+</body>
+</html>

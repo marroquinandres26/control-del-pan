@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Iniciar sesión · Control del Pan</title>
+<link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+<a class="skip" href="#contenido">Saltar al contenido</a>
+<header class="top"><div class="top-in"><a class="brand" href="index.html"><img src="img/logo.png" alt="Distribuciones Guerrero"><span>Control del Pan</span></a>
+</div>
+</header>
+<main id="contenido">
+
+<section class="login card" aria-labelledby="t">
+<img class="logo-big" src="img/logo.png" alt="Distribuciones Guerrero">
+<h1 id="t" class="center">Iniciar sesión</h1>
+<p class="lead center">Ingrese con su correo institucional para gestionar el inventario.</p>
+<div id="summary" class="alert" role="alert" hidden><b class="ic" aria-hidden="true">!</b><p><strong>No pudimos iniciar sesión.</strong> Revise los datos marcados e intente de nuevo. Le quedan 2 intentos.</p></div>
+<form data-validate data-next="inventario.html" novalidate>
+ <div class="field" data-rules="req,email" data-msg-req="Escriba su correo." data-msg-email="Escriba un correo válido, por ejemplo nombre@empresa.com." data-demo="Escriba un correo válido, por ejemplo nombre@empresa.com.">
+  <label for="correo">Correo electrónico</label>
+  <input id="correo" name="correo" type="email" autocomplete="username" placeholder="nombre@empresa.com" value="">
+  <p class="msg" role="alert"></p>
+ </div>
+ <div class="field" data-rules="req,min8" data-msg-req="Escriba su contraseña." data-msg-min8="La contraseña tiene mínimo 8 caracteres." data-demo="La contraseña tiene mínimo 8 caracteres.">
+  <label for="clave">Contraseña</label>
+  <div class="pw"><input id="clave" name="clave" type="password" autocomplete="current-password"><button type="button" class="btn sec" id="toggle-pw" aria-pressed="false">Mostrar</button></div>
+  <p class="msg" role="alert"></p>
+ </div>
+ <button class="btn pri block" type="submit">Ingresar</button>
+</form>
+<p class="link-row"><a href="#">¿Olvidó su contraseña?</a></p>
+</section>
+</main>
+<script src="js/app.js"></script>
+</body>
+</html>

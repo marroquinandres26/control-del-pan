@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Registrar pedido · Control del Pan</title>
+<link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+<a class="skip" href="#contenido">Saltar al contenido</a>
+<header class="top"><div class="top-in"><a class="brand" href="inventario.html"><img src="img/logo.png" alt="Distribuciones Guerrero"><span>Control del Pan</span></a>
+<button class="menu-btn" type="button" aria-expanded="false" aria-controls="menu">Menú</button></div><nav class="main" id="menu" aria-label="Principal"><ul><li><a href="inventario.html">Inventario</a></li><li><a href="lote.html">Registrar lote</a></li><li><a href="movimiento.html">Movimientos</a></li><li><a href="pedido.html" aria-current="page">Pedidos</a></li><li><a href="empleado.html">Empleados</a></li><li><a href="index.html">Cerrar sesión</a></li></ul></nav>
+</header>
+<main id="contenido">
+
+<p class="crumb">Pedidos › Registrar pedido</p>
+<h1>Registrar pedido de cliente</h1>
+<p class="lead">Solo se ofrecen lotes vigentes con existencias.</p>
+<div id="summary" class="alert" role="alert" hidden><b class="ic" aria-hidden="true">!</b><p><strong>El pedido no se guardó.</strong> Corrija los campos marcados.</p></div>
+<div id="ok" class="alert" role="status" tabindex="-1" hidden><b class="ic" aria-hidden="true">✓</b><p><strong>Pedido registrado.</strong> Se descontó del inventario.</p></div>
+<div class="two">
+<form class="card" data-validate novalidate>
+ <div class="field" data-rules="req" data-msg-req="Seleccione el cliente."><label for="cli">Cliente (restaurante) *</label><select id="cli"><option value="">Seleccione…</option><option>Hamburguesería El Sótano</option><option>Burger Central</option><option>La Parrilla 54</option></select><p class="msg" role="alert"></p></div>
+ <div class="field" data-rules="req" data-msg-req="Indique la fecha de entrega."><label for="fe">Fecha de entrega *</label><input id="fe" type="date"><p class="msg" role="alert"></p></div>
+ <div class="line">
+  <div class="field" data-rules="req" data-msg-req="Seleccione el producto."><label for="pp">Producto *</label><select id="pp"><option value="">Seleccione…</option><option>Pan brioche</option><option>Pan con ajonjolí negro</option></select><p class="hint">Disponible: 505 und</p><p class="msg" role="alert"></p></div>
+  <div class="field" data-rules="req,pos" data-msg-req="Escriba la cantidad." data-msg-pos="Debe ser mayor que 0."><label for="cp">Cant. *</label><input id="cp" inputmode="numeric"><p class="msg" role="alert"></p></div>
+ </div>
+ <div class="actions"><a class="btn sec" href="inventario.html">Cancelar</a><button class="btn pri" type="submit">Confirmar pedido</button></div>
+</form>
+<aside class="card" aria-labelledby="rs"><h2 id="rs">Resumen</h2><div class="sum"><div><span>Cliente</span><strong>—</strong></div><div><span>Entrega</span><strong>—</strong></div><div><span>Unidades</span><strong>0</strong></div></div></aside>
+</div>
+</main>
+<script src="js/app.js"></script>
+</body>
+</html>

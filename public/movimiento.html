@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Registrar movimiento · Control del Pan</title>
+<link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+<a class="skip" href="#contenido">Saltar al contenido</a>
+<header class="top"><div class="top-in"><a class="brand" href="inventario.html"><img src="img/logo.png" alt="Distribuciones Guerrero"><span>Control del Pan</span></a>
+<button class="menu-btn" type="button" aria-expanded="false" aria-controls="menu">Menú</button></div><nav class="main" id="menu" aria-label="Principal"><ul><li><a href="inventario.html">Inventario</a></li><li><a href="lote.html">Registrar lote</a></li><li><a href="movimiento.html" aria-current="page">Movimientos</a></li><li><a href="pedido.html">Pedidos</a></li><li><a href="empleado.html">Empleados</a></li><li><a href="index.html">Cerrar sesión</a></li></ul></nav>
+</header>
+<main id="contenido">
+
+<p class="crumb"><a href="inventario.html">Inventario</a> › Registrar movimiento</p>
+<h1>Registrar movimiento</h1>
+<p class="lead">Entradas, salidas y ajustes de inventario.</p>
+<div id="summary" class="alert" role="alert" hidden><b class="ic" aria-hidden="true">!</b><p><strong>El movimiento no se guardó.</strong> Corrija los campos marcados.</p></div>
+<div id="ok" class="alert" role="status" tabindex="-1" hidden><b class="ic" aria-hidden="true">✓</b><p><strong>Movimiento registrado.</strong></p></div>
+<form class="card" data-validate data-api="true" novalidate>
+ <fieldset class="radios"><legend>Tipo de movimiento *</legend>
+  <label class="radio"><input type="radio" name="t" value="entrada" checked>Entrada</label>
+  <label class="radio"><input type="radio" name="t" value="salida">Salida</label>
+  <label class="radio"><input type="radio" name="t" value="ajuste">Ajuste</label>
+  <label class="radio"><input type="radio" name="t" value="merma">Merma</label>
+ </fieldset>
+ <div class="form2">
+ <div class="field" data-rules="req" data-msg-req="Seleccione un lote."><label for="lt">Lote *</label><select id="lt"><option value="">Seleccione…</option><option>L-261018-B1 · Brioche · 420 und</option><option>L-261019-A1 · Ajonjolí negro · 360 und</option><option>L-261015-B1 · Brioche · 85 und</option><option>L-261016-A1 · Ajonjolí negro · 140 und</option></select><p class="msg" role="alert"></p></div>
+ <div class="field" data-rules="req,pos" data-msg-req="Escriba la cantidad." data-msg-pos="La cantidad debe ser un número entero mayor que 0." data-demo="La cantidad (200) supera el stock del lote (140)."><label for="cm">Cantidad (unidades) *</label><input id="cm" inputmode="numeric"><p class="msg" role="alert"></p></div>
+ <div class="field full"><label for="mot">Motivo *</label><textarea id="mot" placeholder="Ej. Devolución del cliente por empaque dañado"></textarea></div>
+ </div>
+ <div class="actions"><a class="btn sec" href="inventario.html">Cancelar</a><button class="btn pri" type="submit">Guardar movimiento</button></div>
+</form>
+</main>
+<script src="js/app.js"></script>
+<script>
+(function(){
+  var form = document.querySelector('form[data-api="true"]');
+  var lt = document.getElementById('lt');
+  var cm = document.getElementById('cm');
+  var sum = document.getElementById('summary');
+  var ok = document.getElementById('ok');
+  if(!form || !lt) return;
+
+  // Carga los productos reales en el selector de lote/producto
+  function cargarProductos(){
+    window.api('/productos').then(function(data){
+      data = data || [];
+      // Mantener la primera opción "Seleccione…"
+      while(lt.options.length > 1) lt.remove(1);
+      data.forEach(function(p){
+        var o = document.createElement('option');
+        o.value = p.id_producto;
+        o.textContent = (p.nombre || 'Producto') + ' (stock: ' + Number(p.stock || 0) + ' und)';
+        lt.add(o);
+      });
+    }).catch(function(err){
+      console.error('No se pudieron cargar productos:', err);
+    });
+  }
+  cargarProductos();
+
+  function tipoSeleccionado(){
+    var radios = form.querySelectorAll('input[name="t"]');
+    for(var i=0;i<radios.length;i++) if(radios[i].checked) return radios[i].value || radios[i].getAttribute('value') || 'entrada';
+    return 'entrada';
+  }
+
+  form.addEventListener('submit', function(e){
+    e.preventDefault();
+    if(sum) sum.hidden = true;
+    var ok2 = true, first = null;
+    form.querySelectorAll('.field[data-rules]').forEach(function(f){
+      if(!checkField(f)){ ok2 = false; if(!first) first = f.querySelector('input,select,textarea'); }
+    });
+    if(!ok2){ if(sum){ sum.hidden = false; } if(first) first.focus(); return; }
+
+    var idProducto = lt.value;
+    if(!idProducto){
+      if(sum){ sum.hidden = false; sum.querySelector('p').textContent = 'Seleccione un producto.'; }
+      lt.focus(); return;
+    }
+    var cantidad = Number(cm.value);
+    var tipo = tipoSeleccionado();
+
+    window.api('/productos/' + idProducto + '/stock', { method: 'PATCH', body: { cantidad: cantidad, tipo: tipo } }).then(function(res){
+      if(ok){
+        ok.querySelector('p').innerHTML = '<strong>Movimiento registrado.</strong> Stock anterior: ' + res.stock_anterior + ' → nuevo: ' + res.stock_nuevo + '.';
+        ok.hidden = false; ok.focus();
+      }
+      // Refresca el stock mostrado en el selector
+      cargarProductos();
+    }).catch(function(err){
+      if(sum){ sum.hidden = false; sum.querySelector('p').textContent = 'No se registró el movimiento: ' + (err.message || err); }
+    });
+  });
+
+  function checkField(f){
+    var i = f.querySelector('input,select,textarea');
+    if(!i) return true;
+    var rs = (f.getAttribute('data-rules')||'').split(',').filter(Boolean);
+    for(var k=0;k<rs.length;k++){
+      var rule = rs[k];
+      var v = i.value;
+      var pass = false;
+      if(rule==='req') pass = v.trim()!=='';
+      else if(rule==='pos') pass = /^\d+$/.test(v) && parseInt(v,10)>0;
+      if(!pass){ f.classList.add('err'); i.setAttribute('aria-invalid','true'); var m=f.querySelector('.msg'); if(m) m.textContent = f.getAttribute('data-msg-'+rule)||'Dato no válido.'; return false; }
+    }
+    f.classList.remove('err'); i.setAttribute('aria-invalid','false'); var m=f.querySelector('.msg'); if(m) m.textContent='';
+    return true;
+  }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Panel de inventario · Control del Pan</title>
+<link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+<a class="skip" href="#contenido">Saltar al contenido</a>
+<header class="top"><div class="top-in"><a class="brand" href="inventario.html"><img src="img/logo.png" alt="Distribuciones Guerrero"><span>Control del Pan</span></a>
+<button class="menu-btn" type="button" aria-expanded="false" aria-controls="menu">Menú</button></div><nav class="main" id="menu" aria-label="Principal"><ul><li><a href="inventario.html" aria-current="page">Inventario</a></li><li><a href="lote.html">Registrar lote</a></li><li><a href="movimiento.html">Movimientos</a></li><li><a href="pedido.html">Pedidos</a></li><li><a href="empleado.html">Empleados</a></li><li><a href="index.html">Cerrar sesión</a></li></ul></nav>
+</header>
+<main id="contenido">
+
+<p class="crumb">Inicio</p>
+<h1>Panel de inventario</h1>
+<p class="lead">Existencias de pan por lote al 20/10/2026.</p>
+<div class="alert" role="status"><b class="ic" aria-hidden="true">!</b><p><strong>2 lotes vencen en menos de 3 días.</strong> Priorice su despacho.</p></div>
+<div class="grid k3" id="kpis"></div>
+<section aria-labelledby="l">
+<h2 id="l">Productos en existencia</h2>
+<form class="filters" role="search" onsubmit="return false">
+ <div><label for="q">Buscar producto</label><input id="q" type="search" placeholder="Ej. Pan brioche"></div>
+ <div><label for="prod">Producto</label><select id="prod"><option>Todos</option></select></div>
+</form>
+<table><caption class="sr" style="position:absolute;left:-999px">Productos en existencia</caption><thead><tr><th scope="col">Producto</th><th scope="col">Stock</th><th scope="col">Precio</th><th scope="col">Categoría</th></tr></thead><tbody id="cuerpo-productos"></tbody></table>
+<div id="vaciodatos" class="alert" role="status" hidden><b class="ic" aria-hidden="true">!</b><p><strong>No hay productos registrados.</strong> Agregue uno desde "Registrar lote".</p></div>
+<div class="actions"><a class="btn pri" href="lote.html">Registrar producto / lote</a><a class="btn sec" href="movimiento.html">Registrar movimiento de stock</a></div>
+</section>
+</main>
+<script src="js/app.js"></script>
+<script>
+(function(){
+  var kpis = document.getElementById('kpis');
+  var cuerpo = document.getElementById('cuerpo-productos');
+  var selProd = document.getElementById('prod');
+  var vacio = document.getElementById('vaciodatos');
+  var filtroQ = document.getElementById('q');
+  var filtroProd = document.getElementById('prod');
+
+  function render(data) {
+    if (!kpis || !cuerpo) return;
+    kpis.innerHTML = '';
+    cuerpo.innerHTML = '';
+    var total = 0;
+    var porVencer = 0; // placeholder, sin tabla de lotes se deja en 0
+    data.forEach(function(p) {
+      var stock = Number(p.stock || 0);
+      total += stock;
+      // KPI card
+      var card = document.createElement('section');
+      card.className = 'card';
+      card.setAttribute('aria-label', p.nombre);
+      card.innerHTML = '<p class="kpi-l">' + (p.nombre || 'Producto') + '</p><p class="kpi">' + stock + '</p><p class="kpi-l">unidades disponibles</p>';
+      kpis.appendChild(card);
+      // Fila de tabla
+      var tr = document.createElement('tr');
+      tr.innerHTML = '<td>' + (p.nombre || 'Producto') + '</td><td>' + stock + ' und</td><td>' + (p.precio != null ? p.precio : '-') + '</td><td>' + (p.id_categoria != null ? p.id_categoria : '-') + '</td>';
+      cuerpo.appendChild(tr);
+      // Opción del filtro
+      var opt = document.createElement('option');
+      opt.value = p.nombre;
+      opt.textContent = p.nombre;
+      selProd.appendChild(opt);
+    });
+    if (vacio) vacio.hidden = data.length > 0;
+    // total en el lead si existe
+    var lead = document.querySelector('.lead');
+    if (lead) lead.textContent = 'Existencias de pan. Total unidades: ' + total + '.';
+  }
+
+  // Guarda los datos para filtrar sin volver a pedir al servidor
+  window.__productos = [];
+
+  function cargar() {
+    window.api('/productos').then(function(data) {
+      window.__productos = data || [];
+      render(window.__productos);
+      aplicarFiltros(window.__productos);
+    }).catch(function(err) {
+      console.error('No se pudo cargar el inventario:', err);
+      if (vacio) { vacio.hidden = false; vacio.querySelector('p').innerHTML = '<strong>Error al cargar:</strong> ' + err.message; }
+    });
+  }
+
+  function aplicarFiltros(data) {
+    if (!filtroQ || !filtroProd || !cuerpo) return;
+    var q = (filtroQ.value || '').toLowerCase();
+    var p = filtroProd.value;
+    var filas = cuerpo.querySelectorAll('tr');
+    filas.forEach(function(tr, i) {
+      var nombre = (data[i] && data[i].nombre) || '';
+      var mostrar = (nombre.toLowerCase().includes(q)) && (p === 'Todos' || nombre === p);
+      tr.style.display = mostrar ? '' : 'none';
+    });
+  }
+
+  filtroQ.addEventListener('input', function(){ aplicarFiltros(window.__productos); });
+  filtroProd.addEventListener('change', function(){ aplicarFiltros(window.__productos); });
+
+  cargar();
+})();
+</script>
+</body>
+</html>
