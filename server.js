@@ -32,6 +32,42 @@ function requireAuth(req, res, next) {
   return res.status(401).json({ mensaje: "No autenticado. Inicie sesión." });
 }
 
+/**
+ * Calcula las unidades disponibles de un lote releyendo su historial de
+ * movimientos en orden.
+ *
+ * Los lotes nuevos registran un movimiento de entrada inicial
+ * ("Producción del lote ..."), así que el saldo parte de 0. Los lotes
+ * antiguos (creados antes del historial) no tienen ese movimiento: para
+ * ellos la cantidad de producción es el saldo base.
+ */
+function calcularDisponible(lote, movs) {
+  const propios = (movs || []).filter(m => m.id_lote === lote.id_lote);
+  const tieneEntradaInicial = propios.some(
+    m => m.tipo === "entrada" && /^Producción del lote/i.test(m.motivo || "")
+  );
+
+  let disponible = tieneEntradaInicial ? 0 : Number(lote.cantidad || 0);
+  for (const m of propios) {
+    const cant = Number(m.cantidad || 0);
+    if (m.tipo === "entrada") disponible += cant;
+    else if (m.tipo === "salida" || m.tipo === "merma") disponible -= cant;
+    else if (m.tipo === "ajuste") disponible = cant;
+  }
+  return disponible;
+}
+
+/** Versión async: consulta el historial del lote y calcula su disponible. */
+async function disponibleLote(lote) {
+  const { data, error } = await supabase
+    .from("movimiento")
+    .select("id_lote, tipo, cantidad, motivo")
+    .eq("id_lote", lote.id_lote)
+    .order("id_movimiento", { ascending: true });
+  if (error) throw error;
+  return calcularDisponible(lote, data || []);
+}
+
 /** Páginas internas que requieren sesión. */
 const PAGINAS_PROTEGIDAS = [
   "/inventario.html",
@@ -222,20 +258,34 @@ app.patch("/api/productos/:id/stock", requireAuth, async (req, res) => {
 
 /** ==================== LOTES ==================== */
 
-/** Listar lotes con info de producto */
+/** Listar lotes con info de producto y unidades disponibles */
 app.get("/api/lotes", requireAuth, async (req, res) => {
   try {
-    const { data, error } = await supabase
+    const { data: lotes, error } = await supabase
       .from("lote")
       .select(`
         *,
         producto:producto!id_producto (
           id_producto,
-          nombre
+          nombre,
+          stock
         )
       `)
       .order("created_at", { ascending: false });
     if (error) throw error;
+
+    // Reconstruir el disponible de cada lote con el historial de movimientos.
+    const { data: movs, error: errMov } = await supabase
+      .from("movimiento")
+      .select("id_lote, tipo, cantidad, motivo")
+      .order("id_movimiento", { ascending: true });
+    if (errMov) throw errMov;
+
+    const data = (lotes || []).map(l => ({
+      ...l,
+      disponible: calcularDisponible(l, movs || [])
+    }));
+
     res.json(data);
   } catch (err) {
     res.status(500).json({ mensaje: err.message });
@@ -289,7 +339,7 @@ app.post("/api/lotes", requireAuth, async (req, res) => {
       return res.status(409).json({ mensaje: `Ya existe un lote con el número "${numero_lote}".` });
     }
 
-    // Transacción lógica: 1) insertar lote, 2) actualizar stock producto
+    // Transacción lógica: 1) lote, 2) movimiento de entrada, 3) stock producto
     const { data: lote, error: errLote } = await supabase
       .from("lote")
       .insert([{
@@ -304,6 +354,22 @@ app.post("/api/lotes", requireAuth, async (req, res) => {
       .single();
     if (errLote) throw errLote;
 
+    // Registrar la entrada de producción en el historial de movimientos.
+    const { error: errMov } = await supabase
+      .from("movimiento")
+      .insert([{
+        tipo: "entrada",
+        cantidad: cant,
+        motivo: `Producción del lote ${lote.numero_lote}`,
+        id_lote: lote.id_lote,
+        id_empleado: req.session.user.id_empleado
+      }]);
+    if (errMov) {
+      // Revertir el lote para no dejarlo sin su movimiento de entrada.
+      await supabase.from("lote").delete().eq("id_lote", lote.id_lote);
+      throw errMov;
+    }
+
     // Actualizar stock (entrada)
     const actual = Number(prod.stock || 0);
     const nuevo = actual + cant;
@@ -311,11 +377,172 @@ app.post("/api/lotes", requireAuth, async (req, res) => {
       .from("producto")
       .update({ stock: nuevo })
       .eq("id_producto", id_producto);
-    if (errStock) throw errStock;
+    if (errStock) {
+      // Compensación: deshacer movimiento y lote si el stock no se pudo actualizar.
+      await supabase.from("movimiento").delete().eq("id_lote", lote.id_lote);
+      await supabase.from("lote").delete().eq("id_lote", lote.id_lote);
+      throw errStock;
+    }
 
     res.status(201).json({
       lote,
+      movimiento: { tipo: "entrada", cantidad: cant },
       producto: { ...prod, stock_anterior: actual, stock_nuevo: nuevo }
+    });
+  } catch (err) {
+    res.status(500).json({ mensaje: err.message });
+  }
+});
+
+/** ==================== MOVIMIENTOS ==================== */
+
+/** Listar movimientos con lote, producto y empleado */
+app.get("/api/movimientos", requireAuth, async (req, res) => {
+  try {
+    const { data, error } = await supabase
+      .from("movimiento")
+      .select(`
+        id_movimiento,
+        tipo,
+        cantidad,
+        motivo,
+        fecha,
+        id_lote,
+        id_empleado,
+        lote:lote!id_lote (
+          id_lote,
+          numero_lote,
+          id_producto,
+          producto:producto!id_producto (
+            id_producto,
+            nombre
+          )
+        ),
+        empleado:empleado!id_empleado (
+          id_empleado,
+          nombres,
+          apellidos
+        )
+      `)
+      .order("fecha", { ascending: false })
+      .limit(200);
+    if (error) throw error;
+    res.json(data);
+  } catch (err) {
+    res.status(500).json({ mensaje: err.message });
+  }
+});
+
+/** Registrar movimiento de inventario (entrada, salida, ajuste o merma) */
+app.post("/api/movimientos", requireAuth, async (req, res) => {
+  const TIPOS = ["entrada", "salida", "ajuste", "merma"];
+  try {
+    const { id_lote, tipo, cantidad, motivo } = req.body;
+
+    if (!id_lote) {
+      return res.status(400).json({ mensaje: "Debe seleccionar un lote." });
+    }
+    if (!TIPOS.includes(tipo)) {
+      return res.status(400).json({ mensaje: "Tipo de movimiento inválido. Use entrada, salida, ajuste o merma." });
+    }
+    const cant = Number(cantidad);
+    if (!Number.isInteger(cant) || cant <= 0) {
+      return res.status(400).json({ mensaje: "La cantidad debe ser un número entero mayor a 0." });
+    }
+    if (!motivo || !String(motivo).trim()) {
+      return res.status(400).json({ mensaje: "El motivo del movimiento es obligatorio." });
+    }
+
+    // Lote + producto asociado
+    const { data: lote, error: errLote } = await supabase
+      .from("lote")
+      .select(`
+        id_lote,
+        numero_lote,
+        cantidad,
+        id_producto,
+        producto:producto!id_producto (
+          id_producto,
+          nombre,
+          stock
+        )
+      `)
+      .eq("id_lote", id_lote)
+      .maybeSingle();
+    if (errLote) throw errLote;
+    if (!lote) {
+      return res.status(404).json({ mensaje: "Lote no encontrado." });
+    }
+    const prod = lote.producto;
+    if (!prod) {
+      return res.status(404).json({ mensaje: "El lote no tiene un producto asociado." });
+    }
+
+    const stockActual = Number(prod.stock || 0);
+    const dispLote = await disponibleLote(lote);
+
+    let nuevoStock;
+    let dispLoteNuevo;
+    if (tipo === "entrada") {
+      nuevoStock = stockActual + cant;
+      dispLoteNuevo = dispLote + cant;
+    } else if (tipo === "salida" || tipo === "merma") {
+      if (cant > dispLote) {
+        return res.status(400).json({
+          mensaje: `El lote ${lote.numero_lote} solo tiene ${dispLote} unidades disponibles.`
+        });
+      }
+      if (cant > stockActual) {
+        return res.status(400).json({ mensaje: `Stock insuficiente del producto. Disponible: ${stockActual}.` });
+      }
+      nuevoStock = stockActual - cant;
+      dispLoteNuevo = dispLote - cant;
+    } else {
+      // ajuste: fija el disponible del lote en `cant`
+      const delta = cant - dispLote;
+      nuevoStock = stockActual + delta;
+      if (nuevoStock < 0) {
+        return res.status(400).json({
+          mensaje: `El ajuste dejaría el stock del producto en negativo. Disponible: ${stockActual}.`
+        });
+      }
+      dispLoteNuevo = cant;
+    }
+
+    // 1) Actualizar stock. Si falla el registro, se revierte.
+    const { error: errStock } = await supabase
+      .from("producto")
+      .update({ stock: nuevoStock })
+      .eq("id_producto", prod.id_producto);
+    if (errStock) throw errStock;
+
+    // 2) Registrar el movimiento en el historial.
+    const { data: mov, error: errMov } = await supabase
+      .from("movimiento")
+      .insert([{
+        tipo,
+        cantidad: cant,
+        motivo: String(motivo).trim(),
+        id_lote: lote.id_lote,
+        id_empleado: req.session.user.id_empleado
+      }])
+      .select()
+      .single();
+
+    if (errMov) {
+      // Compensación: devolver el stock a su valor anterior.
+      await supabase.from("producto").update({ stock: stockActual }).eq("id_producto", prod.id_producto);
+      throw errMov;
+    }
+
+    res.status(201).json({
+      movimiento: mov,
+      lote: { id_lote: lote.id_lote, numero_lote: lote.numero_lote },
+      producto: { id_producto: prod.id_producto, nombre: prod.nombre },
+      stock_anterior: stockActual,
+      stock_nuevo: nuevoStock,
+      disponible_lote_anterior: dispLote,
+      disponible_lote_nuevo: dispLoteNuevo
     });
   } catch (err) {
     res.status(500).json({ mensaje: err.message });

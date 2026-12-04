@@ -15,7 +15,7 @@
 
 <p class="crumb"><a href="inventario.html">Inventario</a> › Registrar movimiento</p>
 <h1>Registrar movimiento</h1>
-<p class="lead">Entradas, salidas y ajustes de inventario.</p>
+<p class="lead">Entrada suma unidades al lote, salida y merma las restan, y ajuste fija el disponible del lote.</p>
 <div id="summary" class="alert" role="alert" hidden><b class="ic" aria-hidden="true">!</b><p><strong>El movimiento no se guardó.</strong> Corrija los campos marcados.</p></div>
 <div id="ok" class="alert" role="status" tabindex="-1" hidden><b class="ic" aria-hidden="true">✓</b><p><strong>Movimiento registrado.</strong></p></div>
 <form class="card" data-validate data-api="true" novalidate>
@@ -26,12 +26,24 @@
   <label class="radio"><input type="radio" name="t" value="merma">Merma</label>
  </fieldset>
  <div class="form2">
- <div class="field" data-rules="req" data-msg-req="Seleccione un lote."><label for="lt">Lote *</label><select id="lt"><option value="">Seleccione…</option><option>L-261018-B1 · Brioche · 420 und</option><option>L-261019-A1 · Ajonjolí negro · 360 und</option><option>L-261015-B1 · Brioche · 85 und</option><option>L-261016-A1 · Ajonjolí negro · 140 und</option></select><p class="msg" role="alert"></p></div>
- <div class="field" data-rules="req,pos" data-msg-req="Escriba la cantidad." data-msg-pos="La cantidad debe ser un número entero mayor que 0." data-demo="La cantidad (200) supera el stock del lote (140)."><label for="cm">Cantidad (unidades) *</label><input id="cm" inputmode="numeric"><p class="msg" role="alert"></p></div>
- <div class="field full"><label for="mot">Motivo *</label><textarea id="mot" placeholder="Ej. Devolución del cliente por empaque dañado"></textarea></div>
+ <div class="field" data-rules="req" data-msg-req="Seleccione un lote."><label for="lt">Lote *</label><select id="lt"><option value="">Cargando…</option></select><p class="msg" role="alert"></p></div>
+ <div class="field" data-rules="req,pos" data-msg-req="Escriba la cantidad." data-msg-pos="La cantidad debe ser un número entero mayor que 0."><label for="cm">Cantidad (unidades) *</label><input id="cm" inputmode="numeric"><p class="msg" role="alert"></p></div>
+ <div class="field full" data-rules="req" data-msg-req="Escriba el motivo del movimiento."><label for="mot">Motivo *</label><textarea id="mot" placeholder="Ej. Devolución del cliente por empaque dañado"></textarea><p class="msg" role="alert"></p></div>
  </div>
+ <p class="hint" id="info-lote" aria-live="polite"></p>
  <div class="actions"><a class="btn sec" href="inventario.html">Cancelar</a><button class="btn pri" type="submit">Guardar movimiento</button></div>
 </form>
+
+<section aria-labelledby="hist" style="margin-top:2rem">
+ <h2 id="hist">Últimos movimientos</h2>
+ <p class="lead">Historial de entradas, salidas, ajustes y mermas registradas.</p>
+ <div id="sin-movs" class="alert" role="status" hidden><b class="ic" aria-hidden="true">!</b><p><strong>Sin movimientos registrados.</strong> Registre el primero con el formulario de arriba.</p></div>
+ <table><caption class="sr" style="position:absolute;left:-999px">Historial de movimientos</caption>
+  <thead><tr><th scope="col">Fecha</th><th scope="col">Tipo</th><th scope="col">Lote</th><th scope="col">Producto</th><th scope="col">Cantidad</th><th scope="col">Motivo</th><th scope="col">Empleado</th></tr></thead>
+  <tbody id="cuerpo-movs"></tbody>
+ </table>
+ <ul class="lots" id="lista-movs"></ul>
+</section>
 </main>
 <script src="js/app.js"></script>
 <script>
@@ -39,62 +51,77 @@
   var form = document.querySelector('form[data-api="true"]');
   var lt = document.getElementById('lt');
   var cm = document.getElementById('cm');
+  var mot = document.getElementById('mot');
   var sum = document.getElementById('summary');
   var ok = document.getElementById('ok');
+  var info = document.getElementById('info-lote');
+  var cuerpo = document.getElementById('cuerpo-movs');
+  var lista = document.getElementById('lista-movs');
+  var sinMovs = document.getElementById('sin-movs');
   if(!form || !lt) return;
 
-  // Carga los productos reales en el selector de lote/producto
-  function cargarProductos(){
-    window.api('/productos').then(function(data){
-      data = data || [];
-      // Mantener la primera opción "Seleccione…"
-      while(lt.options.length > 1) lt.remove(1);
-      data.forEach(function(p){
-        var o = document.createElement('option');
-        o.value = p.id_producto;
-        o.textContent = (p.nombre || 'Producto') + ' (stock: ' + Number(p.stock || 0) + ' und)';
-        lt.add(o);
-      });
-    }).catch(function(err){
-      console.error('No se pudieron cargar productos:', err);
+  var lotesPorId = {};
+
+  function esc(s){
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){
+      return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
     });
   }
-  cargarProductos();
+
+  function tipoLabel(t){
+    var m = { entrada: 'Entrada', salida: 'Salida', ajuste: 'Ajuste', merma: 'Merma' };
+    return m[t] || t;
+  }
+
+  function esSalida(t){ return t === 'salida' || t === 'merma'; }
+
+  function cargarLotes(){
+    lt.innerHTML = '<option value="">Cargando…</option>';
+    return window.api('/lotes').then(function(data){
+      data = data || [];
+      lotesPorId = {};
+      lt.innerHTML = '<option value="">Seleccione…</option>';
+      if(!data.length){
+        var o = document.createElement('option');
+        o.value = '';
+        o.textContent = 'No hay lotes registrados';
+        o.disabled = true;
+        lt.appendChild(o);
+        if(info) info.textContent = 'No hay lotes registrados. Cree uno en "Registrar lote" para poder mover inventario.';
+        return;
+      }
+      data.forEach(function(l){
+        lotesPorId[l.id_lote] = l;
+        var prod = l.producto ? l.producto.nombre : 'Producto';
+        var disp = l.disponible != null ? l.disponible : l.cantidad;
+        var op = document.createElement('option');
+        op.value = l.id_lote;
+        op.textContent = l.numero_lote + ' · ' + prod + ' · ' + disp + ' und disp.';
+        lt.appendChild(op);
+      });
+      actualizarInfo();
+    }).catch(function(err){
+      lt.innerHTML = '<option value="">Error al cargar lotes</option>';
+      if(sum){ sum.hidden = false; sum.querySelector('p').textContent = 'No se pudieron cargar los lotes: ' + (err.message || err); }
+    });
+  }
+
+  function actualizarInfo(){
+    var l = lotesPorId[lt.value];
+    if(!l){ if(info) info.textContent = ''; return; }
+    var prod = l.producto ? l.producto.nombre : 'Producto';
+    var stock = (l.producto && l.producto.stock != null) ? l.producto.stock : '—';
+    var disp = l.disponible != null ? l.disponible : l.cantidad;
+    if(info) info.textContent = prod + ' · stock del producto: ' + stock + ' und · disponible en el lote: ' + disp + ' und.';
+  }
+
+  lt.addEventListener('change', actualizarInfo);
 
   function tipoSeleccionado(){
     var radios = form.querySelectorAll('input[name="t"]');
-    for(var i=0;i<radios.length;i++) if(radios[i].checked) return radios[i].value || radios[i].getAttribute('value') || 'entrada';
+    for(var i=0;i<radios.length;i++) if(radios[i].checked) return radios[i].value;
     return 'entrada';
   }
-
-  form.addEventListener('submit', function(e){
-    e.preventDefault();
-    if(sum) sum.hidden = true;
-    var ok2 = true, first = null;
-    form.querySelectorAll('.field[data-rules]').forEach(function(f){
-      if(!checkField(f)){ ok2 = false; if(!first) first = f.querySelector('input,select,textarea'); }
-    });
-    if(!ok2){ if(sum){ sum.hidden = false; } if(first) first.focus(); return; }
-
-    var idProducto = lt.value;
-    if(!idProducto){
-      if(sum){ sum.hidden = false; sum.querySelector('p').textContent = 'Seleccione un producto.'; }
-      lt.focus(); return;
-    }
-    var cantidad = Number(cm.value);
-    var tipo = tipoSeleccionado();
-
-    window.api('/productos/' + idProducto + '/stock', { method: 'PATCH', body: { cantidad: cantidad, tipo: tipo } }).then(function(res){
-      if(ok){
-        ok.querySelector('p').innerHTML = '<strong>Movimiento registrado.</strong> Stock anterior: ' + res.stock_anterior + ' → nuevo: ' + res.stock_nuevo + '.';
-        ok.hidden = false; ok.focus();
-      }
-      // Refresca el stock mostrado en el selector
-      cargarProductos();
-    }).catch(function(err){
-      if(sum){ sum.hidden = false; sum.querySelector('p').textContent = 'No se registró el movimiento: ' + (err.message || err); }
-    });
-  });
 
   function checkField(f){
     var i = f.querySelector('input,select,textarea');
@@ -111,6 +138,91 @@
     f.classList.remove('err'); i.setAttribute('aria-invalid','false'); var m=f.querySelector('.msg'); if(m) m.textContent='';
     return true;
   }
+
+  form.addEventListener('submit', function(e){
+    e.preventDefault();
+    if(sum) sum.hidden = true;
+    if(ok) ok.hidden = true;
+
+    var okAll = true, first = null;
+    form.querySelectorAll('.field[data-rules]').forEach(function(f){
+      if(!checkField(f)){ okAll = false; if(!first) first = f.querySelector('input,select,textarea'); }
+    });
+    if(!okAll){ if(sum){ sum.hidden = false; } if(first) first.focus(); return; }
+
+    if(!lt.value){
+      if(sum){ sum.hidden = false; sum.querySelector('p').textContent = 'Seleccione un lote.'; }
+      lt.focus(); return;
+    }
+
+    var body = {
+      id_lote: Number(lt.value),
+      tipo: tipoSeleccionado(),
+      cantidad: Number(cm.value),
+      motivo: (mot.value || '').trim()
+    };
+
+    window.api('/movimientos', { method: 'POST', body: body }).then(function(res){
+      if(ok){
+        ok.querySelector('p').innerHTML = '<strong>Movimiento registrado.</strong> Stock del producto: ' +
+          res.stock_anterior + ' → ' + res.stock_nuevo + ' und. Disponible en lote: ' +
+          res.disponible_lote_anterior + ' → ' + res.disponible_lote_nuevo + ' und.';
+        ok.hidden = false; ok.focus();
+      }
+      cm.value = '';
+      mot.value = '';
+      cargarLotes();
+      cargarHistorial();
+    }).catch(function(err){
+      if(sum){ sum.hidden = false; sum.querySelector('p').textContent = 'No se registró el movimiento: ' + (err.message || err); }
+    });
+  });
+
+  function cargarHistorial(){
+    return window.api('/movimientos').then(function(data){
+      data = data || [];
+      if(cuerpo) cuerpo.innerHTML = '';
+      if(lista) lista.innerHTML = '';
+      if(sinMovs) sinMovs.hidden = data.length > 0;
+
+      data.forEach(function(m){
+        var lote = m.lote || {};
+        var prod = lote.producto ? lote.producto.nombre : '—';
+        var emp = m.empleado ? (m.empleado.nombres + ' ' + m.empleado.apellidos) : '—';
+        var fecha = m.fecha ? new Date(m.fecha).toLocaleString('es-CO') : '—';
+        var tipo = tipoLabel(m.tipo);
+        var badge = 'badge' + (esSalida(m.tipo) ? ' warn' : '');
+
+        if(cuerpo){
+          var tr = document.createElement('tr');
+          tr.innerHTML = '<td>' + esc(fecha) + '</td>' +
+            '<td><span class="' + badge + '">' + esc(tipo) + '</span></td>' +
+            '<td>' + esc(lote.numero_lote || '—') + '</td>' +
+            '<td>' + esc(prod) + '</td>' +
+            '<td>' + esc(m.cantidad) + ' und</td>' +
+            '<td>' + esc(m.motivo || '—') + '</td>' +
+            '<td>' + esc(emp) + '</td>';
+          cuerpo.appendChild(tr);
+        }
+
+        if(lista){
+          var li = document.createElement('li');
+          li.innerHTML = '<div class="r"><strong>' + esc(tipo) + ' · ' + esc(m.cantidad) + ' und</strong>' +
+            '<span class="' + badge + '">' + esc(lote.numero_lote || '—') + '</span></div>' +
+            '<p>' + esc(prod) + ' · ' + esc(fecha) + '</p>' +
+            '<p>' + esc(m.motivo || '—') + '</p>' +
+            '<p class="hint">' + esc(emp) + '</p>';
+          lista.appendChild(li);
+        }
+      });
+    }).catch(function(err){
+      console.error('No se pudo cargar el historial:', err);
+      if(sinMovs){ sinMovs.hidden = false; var p = sinMovs.querySelector('p'); if(p) p.innerHTML = '<strong>No se pudo cargar el historial:</strong> ' + esc(err.message || err); }
+    });
+  }
+
+  cargarLotes();
+  cargarHistorial();
 })();
 </script>
 </body>

@@ -301,6 +301,55 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 
 ---
 
+## [v0.1.7] — 2026-12-04 — Módulo de movimientos real (historial + trazabilidad lote)
+
+### [Agregado]
+- **`GET /api/movimientos`** (sesión): historial con joins a `lote`, `producto` y `empleado`, ordenado por fecha descendente (máx. 200).
+- **`POST /api/movimientos`** (sesión): registra `{id_lote, tipo, cantidad, motivo}`.
+  - `id_empleado` se toma de `req.session.user`.
+  - Valida lote existente, tipo (`entrada|salida|ajuste|merma`), cantidad entera > 0 y motivo obligatorio.
+  - `salida`/`merma`: valida disponible del lote **y** stock del producto; bloquea negativos.
+  - `ajuste`: fija el disponible del lote en `cantidad` y ajusta el stock del producto por la diferencia.
+  - Actualiza `producto.stock` y guarda el movimiento; si el registro falla, **revierte el stock** (compensación).
+- **`GET /api/lotes`** ahora devuelve `producto.stock` y `disponible` (unidades restantes del lote calculadas desde el historial).
+- **Cálculo de disponible por lote** (`calcularDisponible`): relee los movimientos en orden (`entrada` suma, `salida`/`merma` resta, `ajuste` fija). Soporta lotes antiguos sin historial usando `lote.cantidad` como saldo base.
+
+### [Modificado]
+- **`POST /api/lotes`**: además de crear el lote y sumar stock, registra un movimiento de **entrada** con motivo `Producción del lote <numero>`. Si el movimiento o el stock fallan, se revierte el lote (compensación).
+- **`public/movimiento.html`** reescrito:
+  - El selector **Lote** carga lotes reales desde `GET /api/lotes` (antes mostraba productos).
+  - Envía a `POST /api/movimientos` con `id_lote`, `tipo`, `cantidad` y `motivo` (antes el motivo se descartaba).
+  - Muestra stock del producto y disponible del lote al seleccionar.
+  - Nueva sección **Últimos movimientos** (tabla en escritorio, tarjetas en móvil) con fecha, tipo, lote, producto, cantidad, motivo y empleado.
+  - Mensaje de éxito con `stock anterior → nuevo` y `disponible anterior → nuevo`.
+
+### [Corregido]
+- El módulo de movimientos ya **no es una maqueta**: guarda historial real en `movimiento` y respeta el modelo de BD (`id_lote` + `id_empleado`).
+- Se eliminó la inconsistencia de usar `id_producto` como si fuera `id_lote`.
+- El `motivo` ya se persiste.
+
+### [Datos]
+- Se limpiaron movimientos/lote de prueba generados durante la verificación.
+- Se hizo **backfill** de la entrada de producción del lote existente `L-20261204-428` (10 und), para que su historial y disponible sean coherentes.
+
+### [Validación realizada]
+- Login admin → 200.
+- `GET /api/lotes` → lote 3 con `disponible: 10` y `producto.stock: 10`.
+- `GET /api/movimientos` → historial con joins correctos (lote, producto, empleado).
+- `POST /api/movimientos`:
+  - entrada 5 → stock 10→15, disponible 10→15 (201).
+  - salida 2 → stock 15→13, disponible 15→13 (201).
+  - merma 1 → stock 13→12, disponible 13→12 (201).
+  - ajuste a 10 → stock 12→10, disponible 12→10 (201).
+  - salida 9999 → 400 "solo tiene 10 unidades disponibles".
+  - tipo inválido → 400.
+  - sin motivo → 400.
+- `POST /api/lotes` de prueba → crea lote y movimiento `Producción del lote ...` (201).
+- `movimiento.html` con sesión → 200; sin sesión → 302 a `/index.html`.
+- Sintaxis `server.js` y script inline de `movimiento.html` → OK.
+
+---
+
 ## [v0.2.0] — 2026-12-04 — Próximos pasos (plantilla)
 
 ### [Pendiente] — Prioridad alta

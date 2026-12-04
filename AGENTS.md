@@ -71,8 +71,10 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 | GET | `/api/productos` | sesión | List all products |
 | POST | `/api/productos` | sesión | Create product with stock (auto-resolves/creates categoria "General") |
 | PATCH | `/api/productos/:id/stock` | sesión | Update stock: `{cantidad, tipo}` where `tipo ∈ {entrada,salida,merma,ajuste}` |
-| GET | `/api/lotes` | sesión | List lotes with product join (nombre), ordered by created_at desc |
-| POST | `/api/lotes` | sesión | Register lote + update product stock (entrada). Body: `{numero_lote, id_producto, cantidad, fecha_produccion, fecha_vencimiento, observaciones}` |
+| GET | `/api/lotes` | sesión | List lotes with product join (`nombre`, `stock`) + computed `disponible`, ordered by created_at desc |
+| POST | `/api/lotes` | sesión | Register lote + entrada movement + update product stock. Body: `{numero_lote, id_producto, cantidad, fecha_produccion, fecha_vencimiento, observaciones}` |
+| GET | `/api/movimientos` | sesión | Movement history with lote/product/empleado joins, ordered by fecha desc (max 200) |
+| POST | `/api/movimientos` | sesión | Register movement. Body `{id_lote, tipo, cantidad, motivo}` where `tipo ∈ {entrada,salida,ajuste,merma}`. `id_empleado` from session |
 | POST | `/api/empleados` | sesión | Create employee with bcrypt password. Body `{nombres, apellidos, cedula, fecha_nacimiento, correo, cargo|id_cargo, clave}` |
 
 **Error format**: `{ "mensaje": "..." }` with status 400 (client), 401 (no auth), 404 (not found), 409 (conflict), or 500 (server).
@@ -83,7 +85,7 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 - `index.html` — **login real** → POST `/api/login` (redirects to `inventario.html` only on success)
 - `inventario.html` — KPIs + product table + filters (consumes GET/POST/PATCH)
 - `lote.html` — **register lote with full traceability** → POST `/api/lotes` (loads products from GET `/api/productos`, auto-generates lote number, validates dates)
-- `movimiento.html` — stock movement → PATCH `/api/productos/:id/stock`
+- `movimiento.html` — **real movements**: loads lotes from GET `/api/lotes`, posts to POST `/api/movimientos`, shows stock + lot available and the movement history
 - `pedido.html` — form not yet wired to API
 - `empleado.html` — **register employee with password** → POST `/api/empleados`
 - `js/app.js` — shared: `window.api(path, opts)` helper (redirects to login on 401 except `/login`), form validation (`data-rules`), accessible menu, `[data-logout]` handler
@@ -94,7 +96,9 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 - **Supabase client** singleton at module level
 - **Auth**: `express-session` (cookie `connect.sid`) + `bcryptjs`. `requireAuth` guards API; page guard runs **before** `express.static`. Session in `req.session.user`.
 - **Middleware order matters**: session → page guard → `express.json()` → `express.static()` → routes.
-- **Stock logic**: `entrada` adds, `salida`/`merma` subtracts (blocks if negative), `ajuste` sets absolute
+- **Stock logic**: `entrada` adds, `salida`/`merma` subtracts (blocks if negative), `ajuste` sets absolute.
+- **Movements ledger**: `POST /api/movimientos` updates `producto.stock` **and** inserts into `movimiento` (with compensation if the insert fails). `POST /api/lotes` also inserts an `entrada` movement (`Producción del lote ...`). Lot availability is rebuilt from movements (`calcularDisponible`): entrada +, salida/merma −, ajuste = absolute. Legacy lotes without history fall back to `lote.cantidad`.
+- **Legacy endpoint**: `PATCH /api/productos/:id/stock` still exists but does **not** write a movement. `movimiento.html` no longer uses it; prefer `POST /api/movimientos` for auditable changes.
 
 ## Common Gotchas
 1. **Missing `stock` column** → PATCH returns 500 with SQL to fix
@@ -102,8 +106,10 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 3. **No `.env`** → Supabase client gets `undefined` credentials, fails silently until first query
 4. **No `categoria` rows** → POST `/api/productos` auto-creates "General" (requires INSERT permission)
 5. **No `cargo` rows** → POST `/api/empleados` auto-creates the cargo by name
-6. **Frontend calls `/api/...`** — expects same-origin (served by same Express)
-7. **Port 3000 already in use** → a second `node server.js` prints the startup message then exits; kill the stale `node` process first
+6. **Movements fail** → `movimiento` needs `id_lote` and `id_empleado` (both NOT NULL, FK) and `tipo` CHECK `{entrada,salida,ajuste,merma}`; `cantidad > 0`. If the FK to `empleado` is missing, `POST /api/movimientos` returns 500.
+7. **`movimiento.html` lot select empty** → there are no lotes yet; create one in `lote.html`. Movements are per lote, not per product.
+8. **Frontend calls `/api/...`** — expects same-origin (served by same Express)
+9. **Port 3000 already in use** → a second `node server.js` prints the startup message then exits; kill the stale `node` process first
 
 ## Verification Steps
 ```bash
@@ -119,7 +125,13 @@ curl -i http://localhost:3000/inventario.html
 curl -i -X POST http://localhost:3000/api/login \
   -H "Content-Type: application/json" \
   -d '{"correo":"admin@controlpan.com","clave":"Admin1234"}'
+# 6. Movements (with session cookie jar)
+curl -b cookies.txt http://localhost:3000/api/lotes
+curl -b cookies.txt http://localhost:3000/api/movimientos
+curl -b cookies.txt -X POST http://localhost:3000/api/movimientos \
+  -H "Content-Type: application/json" \
+  -d '{"id_lote":3,"tipo":"salida","cantidad":1,"motivo":"Venta"}'
 ```
 
 ## Changelog
-See `CHANGELOG.md` for versioned history (v0.1.0 → v0.1.5) and pending checklist.
+See `CHANGELOG.md` for versioned history (v0.1.0 → v0.1.7) and pending checklist.
