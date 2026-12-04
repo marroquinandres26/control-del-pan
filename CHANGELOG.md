@@ -220,6 +220,87 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1
 
 ---
 
+## [v0.1.5] — 2026-12-04 — Autenticación real: login, sesión y protección de rutas
+
+### [Agregado]
+- **Dependencias**: `bcryptjs` (hash de contraseñas) y `express-session` (sesiones server-side).
+- **Columna `password_hash` en `empleado`** (SQL, ver más abajo). El modelo original no tenía contraseña.
+- **Backend (`server.js`)**:
+  - `POST /api/login` — valida `correo` + `clave` contra `empleado`, compara con `bcrypt.compare`. Respuesta genérica 401 "Correo o contraseña incorrectos." (no revela si el correo existe).
+  - `POST /api/logout` — destruye la sesión y limpia cookie `connect.sid`.
+  - `GET /api/me` — devuelve el usuario en sesión (401 si no hay).
+  - `POST /api/empleados` — registra empleado con contraseña cifrada (requiere sesión). Resuelve `cargo` por nombre (lo crea si no existe) y evita duplicados (409).
+  - Middleware `requireAuth` aplicado a `/api/productos` (GET/POST/PATCH), `/api/lotes` (GET/POST) y `/api/empleados`.
+  - Middleware de protección de páginas (`/inventario.html`, `/lote.html`, `/movimiento.html`, `/pedido.html`, `/empleado.html`, `/error.html`) **antes** de `express.static`: redirige a `/index.html` sin sesión.
+  - Sesión con cookie `httpOnly`, `sameSite=lax`, 8 h, `secure` en producción, secreto `SESSION_SECRET`.
+- **Frontend**:
+  - `index.html` ahora envía a `POST /api/login` (`data-api="true"`), muestra errores reales y redirige a `inventario.html` solo si las credenciales son válidas.
+  - `empleado.html` incluye campo **Contraseña** y envía a `POST /api/empleados`.
+  - `js/app.js`: enlaces `[data-logout]` cierran sesión vía `POST /api/logout`; `window.api()` redirige a `/index.html` ante 401 (salvo en `/login`).
+  - Enlaces "Cerrar sesión" de las 6 páginas marcados con `data-logout`.
+
+### [Modificado]
+- `server.js`: se añadió `express-session` + `bcryptjs`, `requireAuth`, guard de páginas y rutas de auth.
+- `package.json`: nuevas dependencias `bcryptjs@^3.0.3`, `express-session@^1.19.0`.
+- `index.html`: ya no redirige con `data-next`; el acceso depende del backend.
+- `empleado.html`: formulario conectado a API con contraseña.
+
+### [Seguridad]
+- Contraseñas **nunca** en texto plano (bcrypt, 10 rondas).
+- Mensaje de login genérico para evitar enumeración de correos.
+- API y páginas internas bloqueadas sin sesión.
+- `.env` debe incluir `SESSION_SECRET` (además de `SUPABASE_URL` y `SUPABASE_KEY`).
+
+### [SQL requerido]
+```sql
+-- 1) Columna de contraseña
+ALTER TABLE empleado ADD COLUMN IF NOT EXISTS password_hash TEXT;
+
+-- 2) Cargo base
+INSERT INTO cargo (nombre) VALUES ('Administrador')
+ON CONFLICT (nombre) DO NOTHING;
+
+-- 3) Empleado semilla (correo: admin@controlpan.com / contraseña: Admin1234)
+INSERT INTO empleado (nombres, apellidos, cedula, fecha_nacimiento, correo, id_cargo, password_hash)
+SELECT 'Admin','Sistema','0000000000','1990-01-01','admin@controlpan.com', c.id_cargo,
+       '$2b$10$uGByTiJZAt3Mo5lTd03KB..vgl2HFdmDpOftMu1zd5xjfaN2NwV/i'
+FROM cargo c
+WHERE c.nombre = 'Administrador'
+ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
+```
+
+### [Validación realizada]
+- `/api/salud` → 200 (público).
+- `/api/productos` sin sesión → 401.
+- `/api/me` sin sesión → 401.
+- `/inventario.html` sin sesión → 302 a `/index.html`.
+- `/api/login` sin datos → 400.
+- Esquema confirmado en Supabase: columna `password_hash` OK, cargo "Administrador" OK, empleado semilla OK.
+- Se restableció el hash del admin semilla a `Admin1234` y se verificó el flujo completo: login 200, `/api/me` 200, `/api/productos` 200 con sesión, `/inventario.html` 200 con sesión, logout 200 y 401 tras logout.
+- `SESSION_SECRET` agregado a `.env` (64 caracteres, valor no expuesto). El servidor arranca con 4 variables y el login sigue respondiendo 200 con la cookie firmada.
+
+---
+
+## [v0.1.6] — 2026-12-04 — Datos semilla de productos (desplegable de lotes)
+
+### [Agregado]
+- Productos en Supabase `producto`:
+  - `Hamburguesa Artesanal` (id 21)
+  - `Hamburguesa Brioche` (id 22)
+  - Ambos con categoría `General` (id 5), `precio = 0`, `stock = 0`.
+
+### [Corregido]
+- El desplegable **Producto** de `lote.html` salía vacío porque la tabla `producto` no tenía registros. Ahora carga los dos productos desde `GET /api/productos`.
+
+### [Detalle técnico]
+- Inserción directa vía cliente Supabase (script temporal eliminado). No se modificó código de la aplicación.
+- `lote.html` ya cargaba productos desde la API; el problema era ausencia de datos, no un bug de código.
+
+### [Validación]
+- `GET /api/productos` con sesión devuelve ambos productos (id 21 y 22).
+
+---
+
 ## [v0.2.0] — 2026-12-04 — Próximos pasos (plantilla)
 
 ### [Pendiente] — Prioridad alta
@@ -271,6 +352,8 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1
 | 2026-12-04 | Andres | Verificación flujo completo: dotenv → supabase client → endpoints; limpieza imports | `server.js` | ✅ Hecho |
 | 2026-12-04 | Andres | Documentación CHANGELOG reconstruida desde día 1 con detalle técnico y bitácora | `CHANGELOG.md` | ✅ Hecho |
 | 2026-12-04 | Andres | **Lotes reales**: tabla `lote` + endpoints GET/POST `/api/lotes` + `lote.html` reescrito con trazabilidad | `server.js`, `public/lote.html` | ✅ Hecho |
+| 2026-12-04 | Andres | **Auth real**: login/logout/sesión (express-session + bcrypt), `requireAuth` en API y guard de páginas, login y registro de empleado con contraseña | `server.js`, `public/index.html`, `public/empleado.html`, `public/js/app.js`, `package.json` | ✅ Hecho |
+| 2026-12-05 | — | *(Pendiente)* Ejecutar SQL de auth (`ALTER empleado ADD password_hash` + semilla) y probar login real | — | ⏳ Pendiente |
 | 2026-12-05 | — | *(Pendiente)* Crear tablas en Supabase (categoria, producto, lote) + probar conexión real | — | ⏳ Pendiente |
 | 2026-12-05 | — | *(Pendiente)* Conectar `pedido.html` y `empleado.html` a API | `pedido.html`, `empleado.html`, `server.js` | ⏳ Pendiente |
 | 2026-12-05 | — | *(Pendiente)* Endpoint para movimientos (persistencia propia tabla `movimiento`) | `server.js`, `movimiento.html` | ⏳ Pendiente |
@@ -318,10 +401,14 @@ Cada vez que realicen un cambio en el proyecto, agreguen una entrada nueva **al 
 - [ ] Frontend: `inventario.html` muestra KPIs y tabla
 - [ ] **Frontend: `lote.html` registra lote → POST a `/api/lotes` (trazabilidad completa)**
 - [ ] Frontend: `movimiento.html` registra movimiento → PATCH a `/api/productos/:id/stock`
-- [ ] Variables de entorno en `.env` (no commiteado): `SUPABASE_URL`, `SUPABASE_KEY`, `PORT`
+- [ ] Variables de entorno en `.env` (no commiteado): `SUPABASE_URL`, `SUPABASE_KEY`, `SESSION_SECRET`, `PORT`
 - [ ] Tabla `producto` en Supabase con columna `stock INTEGER NOT NULL DEFAULT 0`
 - [ ] Tabla `categoria` en Supabase (para FK de productos)
 - [ ] **Tabla `lote` en Supabase (trazabilidad: numero_lote UNIQUE, id_producto FK, fechas, cantidad)**
+- [ ] **Columna `empleado.password_hash` + empleado semilla (SQL de v0.1.5)**
+- [ ] **`POST /api/login` valida credenciales reales (bcrypt)**
+- [ ] **`POST /api/logout` cierra sesión**
+- [ ] **Páginas internas y API protegidas sin sesión (401 / redirect)**
 - [ ] Documentación final en `CHANGELOG.md` actualizada
 - [ ] Repositorio Git inicializado (`git init`, `git add .`, `git commit -m "chore: initial commit"`)
 

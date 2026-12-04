@@ -14,7 +14,8 @@ Create `.env` in repo root (not committed — see `.gitignore`):
 ```env
 SUPABASE_URL=https://<project>.supabase.co
 SUPABASE_KEY=<anon_or_service_role_key>
-PORT=3000            # optional
+SESSION_SECRET=<cadena_larga_aleatoria>   # requerido para sesiones
+PORT=3000                                 # optional
 ```
 `dotenv.config()` loads this at `server.js:1` before Supabase client init.
 
@@ -47,50 +48,78 @@ CREATE TABLE lote (
 CREATE INDEX idx_producto_nombre ON producto(nombre);
 CREATE INDEX idx_lote_producto ON lote(id_producto);
 CREATE INDEX idx_lote_fecha ON lote(fecha_produccion);
+
+-- Auth: columna de contraseña en empleado + semilla
+ALTER TABLE empleado ADD COLUMN IF NOT EXISTS password_hash TEXT;
+INSERT INTO cargo (nombre) VALUES ('Administrador')
+ON CONFLICT (nombre) DO NOTHING;
+INSERT INTO empleado (nombres, apellidos, cedula, fecha_nacimiento, correo, id_cargo, password_hash)
+SELECT 'Admin','Sistema','0000000000','1990-01-01','admin@controlpan.com', c.id_cargo,
+       '$2b$10$uGByTiJZAt3Mo5lTd03KB..vgl2HFdmDpOftMu1zd5xjfaN2NwV/i'
+FROM cargo c WHERE c.nombre = 'Administrador'
+ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 ```
+> Seed login: `admin@controlpan.com` / `Admin1234` (cambiar en producción).
 
 ## API Endpoints
-| Method | Path | Description |
-|--------|------|-------------|
-| GET | `/api/salud` | Health check |
-| GET | `/api/productos` | List all products |
-| POST | `/api/productos` | Create product with stock (auto-resolves/creates categoria "General") |
-| PATCH | `/api/productos/:id/stock` | Update stock: `{cantidad, tipo}` where `tipo ∈ {entrada,salida,merma,ajuste}` |
-| GET | `/api/lotes` | List lotes with product join (nombre), ordered by created_at desc |
-| POST | `/api/lotes` | Register lote + update product stock (entrada). Body: `{numero_lote, id_producto, cantidad, fecha_produccion, fecha_vencimiento, observaciones}` |
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| GET | `/api/salud` | público | Health check |
+| POST | `/api/login` | público | Body `{correo, clave}` → valida con bcrypt, crea sesión |
+| POST | `/api/logout` | público | Destruye sesión y limpia cookie |
+| GET | `/api/me` | sesión | Usuario actual (401 si no hay) |
+| GET | `/api/productos` | sesión | List all products |
+| POST | `/api/productos` | sesión | Create product with stock (auto-resolves/creates categoria "General") |
+| PATCH | `/api/productos/:id/stock` | sesión | Update stock: `{cantidad, tipo}` where `tipo ∈ {entrada,salida,merma,ajuste}` |
+| GET | `/api/lotes` | sesión | List lotes with product join (nombre), ordered by created_at desc |
+| POST | `/api/lotes` | sesión | Register lote + update product stock (entrada). Body: `{numero_lote, id_producto, cantidad, fecha_produccion, fecha_vencimiento, observaciones}` |
+| POST | `/api/empleados` | sesión | Create employee with bcrypt password. Body `{nombres, apellidos, cedula, fecha_nacimiento, correo, cargo|id_cargo, clave}` |
 
-**Error format**: `{ "mensaje": "..." }` with status 400 (client), 404 (not found), 409 (conflict), or 500 (server).
+**Error format**: `{ "mensaje": "..." }` with status 400 (client), 401 (no auth), 404 (not found), 409 (conflict), or 500 (server).
+
+**Auth**: `express-session` + cookie `connect.sid` (httpOnly, 8h). `requireAuth` guards API; page guard redirects protected `.html` to `/index.html`. Session user stored in `req.session.user`.
 
 ## Frontend (static, served from `public/`)
-- `index.html` — login
+- `index.html` — **login real** → POST `/api/login` (redirects to `inventario.html` only on success)
 - `inventario.html` — KPIs + product table + filters (consumes GET/POST/PATCH)
 - `lote.html` — **register lote with full traceability** → POST `/api/lotes` (loads products from GET `/api/productos`, auto-generates lote number, validates dates)
 - `movimiento.html` — stock movement → PATCH `/api/productos/:id/stock`
-- `pedido.html`, `empleado.html` — forms not yet wired to API
-- `js/app.js` — shared: `window.api(path, opts)` helper, form validation (`data-rules`), accessible menu
+- `pedido.html` — form not yet wired to API
+- `empleado.html` — **register employee with password** → POST `/api/empleados`
+- `js/app.js` — shared: `window.api(path, opts)` helper (redirects to login on 401 except `/login`), form validation (`data-rules`), accessible menu, `[data-logout]` handler
 
 ## Architecture Notes
 - **CommonJS** (`"type": "commonjs"` in package.json) — use `require`, not `import`
 - **Express 5** — `app.use(express.json())` built-in body parser
-- **Supabase client** singleton at module level (lines 9-12)
-- **No auth middleware yet** — all `/api/*` open
+- **Supabase client** singleton at module level
+- **Auth**: `express-session` (cookie `connect.sid`) + `bcryptjs`. `requireAuth` guards API; page guard runs **before** `express.static`. Session in `req.session.user`.
+- **Middleware order matters**: session → page guard → `express.json()` → `express.static()` → routes.
 - **Stock logic**: `entrada` adds, `salida`/`merma` subtracts (blocks if negative), `ajuste` sets absolute
 
 ## Common Gotchas
-1. **Missing `stock` column** → PATCH returns 500 with SQL to fix (see `server.js:117-120`)
-2. **No `.env`** → Supabase client gets `undefined` credentials, fails silently until first query
-3. **No `categoria` rows** → POST `/api/productos` auto-creates "General" (requires INSERT permission)
-4. **Frontend calls `/api/...`** — expects same-origin (served by same Express)
+1. **Missing `stock` column** → PATCH returns 500 with SQL to fix
+2. **Missing `password_hash` column** → `POST /api/login` returns 500 "column empleado.password_hash does not exist" (run the ALTER in schema)
+3. **No `.env`** → Supabase client gets `undefined` credentials, fails silently until first query
+4. **No `categoria` rows** → POST `/api/productos` auto-creates "General" (requires INSERT permission)
+5. **No `cargo` rows** → POST `/api/empleados` auto-creates the cargo by name
+6. **Frontend calls `/api/...`** — expects same-origin (served by same Express)
+7. **Port 3000 already in use** → a second `node server.js` prints the startup message then exits; kill the stale `node` process first
 
 ## Verification Steps
 ```bash
-# 1. Server starts
+# 1. Server starts (port 3000 must be free)
 npm start
-# 2. Health check
+# 2. Health check (public)
 curl http://localhost:3000/api/salud
-# 3. Products (empty array if table exists, 500 if not)
+# 3. Products without session → 401
 curl http://localhost:3000/api/productos
+# 4. Protected page without session → 302 to /index.html
+curl -i http://localhost:3000/inventario.html
+# 5. Login (use seeded admin) → 200 + Set-Cookie
+curl -i -X POST http://localhost:3000/api/login \
+  -H "Content-Type: application/json" \
+  -d '{"correo":"admin@controlpan.com","clave":"Admin1234"}'
 ```
 
 ## Changelog
-See `CHANGELOG.md` for versioned history (v0.1.0 → v0.1.4) and pending checklist.
+See `CHANGELOG.md` for versioned history (v0.1.0 → v0.1.5) and pending checklist.

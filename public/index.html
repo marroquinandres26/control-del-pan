@@ -17,8 +17,8 @@
 <img class="logo-big" src="img/logo.png" alt="Distribuciones Guerrero">
 <h1 id="t" class="center">Iniciar sesión</h1>
 <p class="lead center">Ingrese con su correo institucional para gestionar el inventario.</p>
-<div id="summary" class="alert" role="alert" hidden><b class="ic" aria-hidden="true">!</b><p><strong>No pudimos iniciar sesión.</strong> Revise los datos marcados e intente de nuevo. Le quedan 2 intentos.</p></div>
-<form data-validate data-next="inventario.html" novalidate>
+<div id="summary" class="alert" role="alert" hidden><b class="ic" aria-hidden="true">!</b><p><strong>No pudimos iniciar sesión.</strong> Revise los datos e intente de nuevo.</p></div>
+<form data-validate data-api="true" novalidate>
  <div class="field" data-rules="req,email" data-msg-req="Escriba su correo." data-msg-email="Escriba un correo válido, por ejemplo nombre@empresa.com." data-demo="Escriba un correo válido, por ejemplo nombre@empresa.com.">
   <label for="correo">Correo electrónico</label>
   <input id="correo" name="correo" type="email" autocomplete="username" placeholder="nombre@empresa.com" value="">
@@ -35,5 +35,65 @@
 </section>
 </main>
 <script src="js/app.js"></script>
+<script>
+(function(){
+  var form = document.querySelector('form[data-api="true"]');
+  var sum = document.getElementById('summary');
+  if(!form) return;
+
+  function setErr(f,on,txt){
+    if(!f) return;
+    f.classList.toggle('err',on);
+    var i=f.querySelector('input,select,textarea');
+    if(i){ i.setAttribute('aria-invalid',on); }
+    var m=f.querySelector('.msg');
+    if(m&&txt) m.textContent=txt;
+  }
+  function checkField(f){
+    var i = f.querySelector('input,select,textarea');
+    if(!i) return true;
+    var rs = (f.getAttribute('data-rules')||'').split(',').filter(Boolean);
+    for(var k=0;k<rs.length;k++){
+      var rule = rs[k];
+      var v = i.value;
+      var pass = false;
+      if(rule==='req') pass = v.trim()!=='';
+      else if(rule==='email') pass = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v);
+      else if(rule==='min8') pass = v.length>=8;
+      if(!pass){ setErr(f,true,f.getAttribute('data-msg-'+rule)||'Dato no válido.'); return false; }
+    }
+    setErr(f,false); return true;
+  }
+
+  form.addEventListener('submit', function(e){
+    e.preventDefault();
+    if(sum) sum.hidden = true;
+
+    var okAll = true, first = null;
+    form.querySelectorAll('.field[data-rules]').forEach(function(f){
+      if(!checkField(f)){ okAll = false; if(!first) first = f.querySelector('input,select,textarea'); }
+    });
+    if(!okAll){ if(sum) sum.hidden = false; if(first) first.focus(); return; }
+
+    var correo = document.getElementById('correo').value.trim();
+    var clave = document.getElementById('clave').value;
+    var btn = form.querySelector('button[type="submit"]');
+    if(btn) btn.disabled = true;
+
+    window.api('/login', { method: 'POST', body: { correo: correo, clave: clave } })
+      .then(function(){
+        location.href = 'inventario.html';
+      })
+      .catch(function(err){
+        if(sum){
+          sum.hidden = false;
+          var p = sum.querySelector('p');
+          if(p) p.innerHTML = '<strong>No pudimos iniciar sesión.</strong> ' + (err.message || 'Correo o contraseña incorrectos.');
+        }
+      })
+      .finally(function(){ if(btn) btn.disabled = false; });
+  });
+})();
+</script>
 </body>
 </html>

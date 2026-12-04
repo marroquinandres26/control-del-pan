@@ -47,6 +47,10 @@
     let data = null;
     const text = await res.text();
     try { data = JSON.parse(text); } catch (e) { data = text; }
+    // Sesión expirada o inexistente: volver al login (excepto en el propio login).
+    if (res.status === 401 && path !== '/login') {
+      location.href = '/index.html';
+    }
     if (!res.ok) {
       const err = new Error(data && data.mensaje ? data.mensaje : "Error " + res.status);
       err.data = data;
@@ -54,4 +58,13 @@
     }
     return data;
   };
+  // Cerrar sesión desde cualquier página (enlaces con [data-logout]).
+  document.querySelectorAll('[data-logout]').forEach(function(a){
+    a.addEventListener('click', function(e){
+      e.preventDefault();
+      window.api('/logout', { method: 'POST' }).catch(function(){}).then(function(){
+        location.href = 'index.html';
+      });
+    });
+  });
 })();

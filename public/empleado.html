@@ -9,7 +9,7 @@
 <body>
 <a class="skip" href="#contenido">Saltar al contenido</a>
 <header class="top"><div class="top-in"><a class="brand" href="inventario.html"><img src="img/logo.png" alt="Distribuciones Guerrero"><span>Control del Pan</span></a>
-<button class="menu-btn" type="button" aria-expanded="false" aria-controls="menu">Menú</button></div><nav class="main" id="menu" aria-label="Principal"><ul><li><a href="inventario.html">Inventario</a></li><li><a href="lote.html">Registrar lote</a></li><li><a href="movimiento.html">Movimientos</a></li><li><a href="pedido.html">Pedidos</a></li><li><a href="empleado.html" aria-current="page">Empleados</a></li><li><a href="index.html">Cerrar sesión</a></li></ul></nav>
+<button class="menu-btn" type="button" aria-expanded="false" aria-controls="menu">Menú</button></div><nav class="main" id="menu" aria-label="Principal"><ul><li><a href="inventario.html">Inventario</a></li><li><a href="lote.html">Registrar lote</a></li><li><a href="movimiento.html">Movimientos</a></li><li><a href="pedido.html">Pedidos</a></li><li><a href="empleado.html" aria-current="page">Empleados</a></li><li><a href="index.html" data-logout>Cerrar sesión</a></li></ul></nav>
 </header>
 <main id="contenido">
 
@@ -18,16 +18,95 @@
 <p class="lead">Los campos con * son obligatorios.</p>
 <div id="summary" class="alert" role="alert" hidden><b class="ic" aria-hidden="true">!</b><p><strong>El registro no se guardó.</strong> Hay 3 campos por corregir.</p></div>
 <div id="ok" class="alert" role="status" tabindex="-1" hidden><b class="ic" aria-hidden="true">✓</b><p><strong>Empleado registrado.</strong></p></div>
-<form class="card form2" data-validate novalidate>
+<form class="card form2" data-validate data-api="true" novalidate>
  <div class="field" data-rules="req" data-msg-req="Escriba los nombres."><label for="nom">Nombres *</label><input id="nom" autocomplete="given-name" placeholder="Ej. Andrés Mauricio"><p class="msg" role="alert"></p></div>
  <div class="field" data-rules="req" data-msg-req="Escriba los apellidos." data-demo="Escriba los apellidos."><label for="ape">Apellidos *</label><input id="ape" autocomplete="family-name" placeholder="Ej. Aguilar Marroquín"><p class="msg" role="alert"></p></div>
  <div class="field" data-rules="req,cedula" data-msg-req="Escriba la cédula." data-msg-cedula="La cédula debe tener entre 6 y 10 dígitos, sin puntos ni espacios." data-demo="La cédula debe tener entre 6 y 10 dígitos, sin puntos ni espacios."><label for="ced">Cédula de ciudadanía *</label><input id="ced" inputmode="numeric" placeholder="Solo números" aria-describedby="hc"><p class="hint" id="hc">6 a 10 dígitos, sin puntos.</p><p class="msg" role="alert"></p></div>
  <div class="field" data-rules="req,adult" data-msg-req="Indique la fecha de nacimiento." data-msg-adult="El empleado debe ser mayor de 18 años." data-demo="El empleado debe ser mayor de 18 años."><label for="fn">Fecha de nacimiento *</label><input id="fn" type="date"><p class="msg" role="alert"></p></div>
  <div class="field" data-rules="req" data-msg-req="Seleccione el cargo."><label for="car">Cargo *</label><select id="car"><option value="">Seleccione…</option><option>Administrador</option><option>Almacenista</option><option>Vendedor</option></select><p class="msg" role="alert"></p></div>
  <div class="field" data-rules="req,email" data-msg-req="Escriba el correo." data-msg-email="Escriba un correo válido."><label for="cor">Correo electrónico *</label><input id="cor" type="email" autocomplete="email" placeholder="nombre@empresa.com"><p class="msg" role="alert"></p></div>
+ <div class="field" data-rules="req,min8" data-msg-req="Escriba una contraseña." data-msg-min8="La contraseña tiene mínimo 8 caracteres."><label for="clave">Contraseña *</label><input id="clave" type="password" autocomplete="new-password" aria-describedby="hc2"><p class="hint" id="hc2">Mínimo 8 caracteres. Se guarda cifrada.</p><p class="msg" role="alert"></p></div>
  <div class="actions full"><a class="btn sec" href="inventario.html">Cancelar</a><button class="btn pri" type="submit">Guardar empleado</button></div>
 </form>
 </main>
 <script src="js/app.js"></script>
+<script>
+(function(){
+  var form = document.querySelector('form[data-api="true"]');
+  var sum = document.getElementById('summary');
+  var ok = document.getElementById('ok');
+  if(!form) return;
+
+  function setErr(f,on,txt){
+    if(!f) return;
+    f.classList.toggle('err',on);
+    var i=f.querySelector('input,select,textarea');
+    if(i){ i.setAttribute('aria-invalid',on); }
+    var m=f.querySelector('.msg');
+    if(m&&txt) m.textContent=txt;
+  }
+  function esAdulto(v){
+    if(!v) return false;
+    var d=new Date(v), t=new Date();
+    var a=t.getFullYear()-d.getFullYear();
+    var m=t.getMonth()-d.getMonth();
+    if(m<0 || (m===0 && t.getDate()<d.getDate())) a--;
+    return a>=18 && a<=100;
+  }
+  function checkField(f){
+    var i = f.querySelector('input,select,textarea');
+    if(!i) return true;
+    var rs = (f.getAttribute('data-rules')||'').split(',').filter(Boolean);
+    for(var k=0;k<rs.length;k++){
+      var rule = rs[k], v = i.value, pass = false;
+      if(rule==='req') pass = v.trim()!=='';
+      else if(rule==='cedula') pass = /^\d{6,10}$/.test(v);
+      else if(rule==='adult') pass = esAdulto(v);
+      else if(rule==='email') pass = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v);
+      else if(rule==='min8') pass = v.length>=8;
+      if(!pass){ setErr(f,true,f.getAttribute('data-msg-'+rule)||'Dato no válido.'); return false; }
+    }
+    setErr(f,false); return true;
+  }
+
+  form.addEventListener('submit', function(e){
+    e.preventDefault();
+    if(sum) sum.hidden = true;
+    if(ok) ok.hidden = true;
+
+    var okAll = true, first = null;
+    form.querySelectorAll('.field[data-rules]').forEach(function(f){
+      if(!checkField(f)){ okAll = false; if(!first) first = f.querySelector('input,select,textarea'); }
+    });
+    if(!okAll){ if(sum) sum.hidden = false; if(first) first.focus(); return; }
+
+    var body = {
+      nombres: document.getElementById('nom').value.trim(),
+      apellidos: document.getElementById('ape').value.trim(),
+      cedula: document.getElementById('ced').value.trim(),
+      fecha_nacimiento: document.getElementById('fn').value,
+      correo: document.getElementById('cor').value.trim(),
+      cargo: document.getElementById('car').value,
+      clave: document.getElementById('clave').value
+    };
+
+    var btn = form.querySelector('button[type="submit"]');
+    if(btn) btn.disabled = true;
+    window.api('/empleados', { method: 'POST', body: body })
+      .then(function(){
+        if(ok){ ok.hidden = false; ok.focus(); }
+        form.reset();
+      })
+      .catch(function(err){
+        if(sum){
+          sum.hidden = false;
+          var p = sum.querySelector('p');
+          if(p) p.innerHTML = '<strong>El registro no se guardó.</strong> ' + (err.message || '');
+        }
+      })
+      .finally(function(){ if(btn) btn.disabled = false; });
+  });
+})();
+</script>
 </body>
 </html>

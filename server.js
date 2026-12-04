@@ -1,6 +1,8 @@
 require('dotenv').config();
 const express = require("express");
 const path = require("path");
+const session = require("express-session");
+const bcrypt = require("bcryptjs");
 const { createClient } = require("@supabase/supabase-js");
 
 const app = express();
@@ -10,6 +12,44 @@ const supabase = createClient(
   process.env.SUPABASE_URL,
   process.env.SUPABASE_KEY
 );
+
+// Sesión: cookie httpOnly. El secreto se configura por entorno.
+app.use(session({
+  secret: process.env.SESSION_SECRET || "control-del-pan-dev-secret-cambiar",
+  resave: false,
+  saveUninitialized: false,
+  cookie: {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    maxAge: 8 * 60 * 60 * 1000 // 8 horas
+  }
+}));
+
+/** Exige sesión iniciada para endpoints de API. */
+function requireAuth(req, res, next) {
+  if (req.session && req.session.user) return next();
+  return res.status(401).json({ mensaje: "No autenticado. Inicie sesión." });
+}
+
+/** Páginas internas que requieren sesión. */
+const PAGINAS_PROTEGIDAS = [
+  "/inventario.html",
+  "/lote.html",
+  "/movimiento.html",
+  "/pedido.html",
+  "/empleado.html",
+  "/error.html"
+];
+
+// Proteger páginas ANTES de servir estáticos.
+app.use((req, res, next) => {
+  const p = req.path.toLowerCase();
+  if (PAGINAS_PROTEGIDAS.includes(p) && !(req.session && req.session.user)) {
+    return res.redirect("/index.html");
+  }
+  next();
+});
 
 app.use(express.json());
 app.use(express.static(path.join(__dirname, "public")));
@@ -22,7 +62,64 @@ app.get("/api/salud", (req, res) => {
   });
 });
 
-app.get("/api/productos", async (req, res) => {
+/** ==================== AUTENTICACIÓN ==================== */
+
+/** Iniciar sesión con correo y contraseña */
+app.post("/api/login", async (req, res) => {
+  try {
+    const { correo, clave } = req.body;
+    if (!correo || !clave) {
+      return res.status(400).json({ mensaje: "Correo y contraseña son obligatorios." });
+    }
+
+    const { data: emp, error } = await supabase
+      .from("empleado")
+      .select("id_empleado, nombres, apellidos, correo, id_cargo, password_hash")
+      .ilike("correo", correo.trim())
+      .maybeSingle();
+    if (error) throw error;
+
+    // Mensaje genérico: no revelar si el correo existe.
+    if (!emp || !emp.password_hash) {
+      return res.status(401).json({ mensaje: "Correo o contraseña incorrectos." });
+    }
+
+    const okPass = await bcrypt.compare(String(clave), emp.password_hash);
+    if (!okPass) {
+      return res.status(401).json({ mensaje: "Correo o contraseña incorrectos." });
+    }
+
+    req.session.user = {
+      id_empleado: emp.id_empleado,
+      nombres: emp.nombres,
+      apellidos: emp.apellidos,
+      correo: emp.correo,
+      id_cargo: emp.id_cargo
+    };
+
+    res.json({ usuario: req.session.user });
+  } catch (err) {
+    res.status(500).json({ mensaje: err.message });
+  }
+});
+
+/** Cerrar sesión */
+app.post("/api/logout", (req, res) => {
+  req.session.destroy(() => {
+    res.clearCookie("connect.sid");
+    res.json({ mensaje: "Sesión cerrada." });
+  });
+});
+
+/** Usuario actual (401 si no hay sesión) */
+app.get("/api/me", (req, res) => {
+  if (req.session && req.session.user) {
+    return res.json({ usuario: req.session.user });
+  }
+  return res.status(401).json({ mensaje: "No autenticado." });
+});
+
+app.get("/api/productos", requireAuth, async (req, res) => {
   try {
     const { data, error } = await supabase.from("producto").select("*");
     if (error) throw error;
@@ -33,7 +130,7 @@ app.get("/api/productos", async (req, res) => {
 });
 
 /** Crear un producto con su stock inicial */
-app.post("/api/productos", async (req, res) => {
+app.post("/api/productos", requireAuth, async (req, res) => {
   try {
     const { nombre, descripcion, precio, id_categoria, stock } = req.body;
     if (!nombre) {
@@ -70,7 +167,7 @@ app.post("/api/productos", async (req, res) => {
 });
 
 /** Actualizar el stock de un producto (entrada, salida, merma o ajuste) */
-app.patch("/api/productos/:id/stock", async (req, res) => {
+app.patch("/api/productos/:id/stock", requireAuth, async (req, res) => {
   try {
     const { id } = req.params;
     const { cantidad, tipo } = req.body;
@@ -126,7 +223,7 @@ app.patch("/api/productos/:id/stock", async (req, res) => {
 /** ==================== LOTES ==================== */
 
 /** Listar lotes con info de producto */
-app.get("/api/lotes", async (req, res) => {
+app.get("/api/lotes", requireAuth, async (req, res) => {
   try {
     const { data, error } = await supabase
       .from("lote")
@@ -146,7 +243,7 @@ app.get("/api/lotes", async (req, res) => {
 });
 
 /** Registrar lote de producción: crea lote + actualiza stock producto */
-app.post("/api/lotes", async (req, res) => {
+app.post("/api/lotes", requireAuth, async (req, res) => {
   try {
     const { numero_lote, id_producto, cantidad, fecha_produccion, fecha_vencimiento, observaciones } = req.body;
 
@@ -220,6 +317,70 @@ app.post("/api/lotes", async (req, res) => {
       lote,
       producto: { ...prod, stock_anterior: actual, stock_nuevo: nuevo }
     });
+  } catch (err) {
+    res.status(500).json({ mensaje: err.message });
+  }
+});
+
+/** ==================== EMPLEADOS ==================== */
+
+/** Registrar empleado con contraseña (requiere sesión) */
+app.post("/api/empleados", requireAuth, async (req, res) => {
+  try {
+    const { nombres, apellidos, cedula, fecha_nacimiento, correo, clave, cargo, id_cargo } = req.body;
+    if (!nombres || !apellidos || !cedula || !fecha_nacimiento || !correo || !clave) {
+      return res.status(400).json({ mensaje: "Complete todos los campos obligatorios." });
+    }
+    if (String(clave).length < 8) {
+      return res.status(400).json({ mensaje: "La contraseña debe tener mínimo 8 caracteres." });
+    }
+
+    // Resolver cargo por id o por nombre (crear si no existe)
+    let cargoId = id_cargo != null ? Number(id_cargo) : null;
+    if (!cargoId && cargo) {
+      const { data: found } = await supabase
+        .from("cargo")
+        .select("id_cargo")
+        .ilike("nombre", String(cargo).trim())
+        .maybeSingle();
+      if (found) {
+        cargoId = found.id_cargo;
+      } else {
+        const { data: nuevo, error: errCargo } = await supabase
+          .from("cargo")
+          .insert([{ nombre: String(cargo).trim() }])
+          .select("id_cargo")
+          .single();
+        if (errCargo) throw errCargo;
+        cargoId = nuevo.id_cargo;
+      }
+    }
+    if (!cargoId) {
+      return res.status(400).json({ mensaje: "Seleccione un cargo válido." });
+    }
+
+    const password_hash = await bcrypt.hash(String(clave), 10);
+
+    const { data, error } = await supabase
+      .from("empleado")
+      .insert([{
+        nombres: String(nombres).trim(),
+        apellidos: String(apellidos).trim(),
+        cedula: String(cedula).trim(),
+        fecha_nacimiento,
+        correo: String(correo).trim().toLowerCase(),
+        id_cargo: cargoId,
+        password_hash
+      }])
+      .select("id_empleado, nombres, apellidos, cedula, correo, id_cargo, creado_en")
+      .single();
+    if (error) {
+      if (/duplicate|unique/i.test(error.message)) {
+        return res.status(409).json({ mensaje: "Ya existe un empleado con ese correo o cédula." });
+      }
+      throw error;
+    }
+    res.status(201).json(data);
   } catch (err) {
     res.status(500).json({ mensaje: err.message });
   }
