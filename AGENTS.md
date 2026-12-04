@@ -34,7 +34,19 @@ CREATE TABLE producto (
   stock INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
+CREATE TABLE lote (
+  id_lote SERIAL PRIMARY KEY,
+  numero_lote TEXT NOT NULL UNIQUE,
+  id_producto INT NOT NULL REFERENCES producto(id_producto),
+  cantidad INT NOT NULL CHECK (cantidad > 0),
+  fecha_produccion DATE NOT NULL,
+  fecha_vencimiento DATE NOT NULL,
+  observaciones TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
 CREATE INDEX idx_producto_nombre ON producto(nombre);
+CREATE INDEX idx_lote_producto ON lote(id_producto);
+CREATE INDEX idx_lote_fecha ON lote(fecha_produccion);
 ```
 
 ## API Endpoints
@@ -44,13 +56,15 @@ CREATE INDEX idx_producto_nombre ON producto(nombre);
 | GET | `/api/productos` | List all products |
 | POST | `/api/productos` | Create product with stock (auto-resolves/creates categoria "General") |
 | PATCH | `/api/productos/:id/stock` | Update stock: `{cantidad, tipo}` where `tipo ∈ {entrada,salida,merma,ajuste}` |
+| GET | `/api/lotes` | List lotes with product join (nombre), ordered by created_at desc |
+| POST | `/api/lotes` | Register lote + update product stock (entrada). Body: `{numero_lote, id_producto, cantidad, fecha_produccion, fecha_vencimiento, observaciones}` |
 
-**Error format**: `{ "mensaje": "..." }` with status 400 (client) or 500 (server).
+**Error format**: `{ "mensaje": "..." }` with status 400 (client), 404 (not found), 409 (conflict), or 500 (server).
 
 ## Frontend (static, served from `public/`)
 - `index.html` — login
 - `inventario.html` — KPIs + product table + filters (consumes GET/POST/PATCH)
-- `lote.html` — create product → POST `/api/productos`
+- `lote.html` — **register lote with full traceability** → POST `/api/lotes` (loads products from GET `/api/productos`, auto-generates lote number, validates dates)
 - `movimiento.html` — stock movement → PATCH `/api/productos/:id/stock`
 - `pedido.html`, `empleado.html` — forms not yet wired to API
 - `js/app.js` — shared: `window.api(path, opts)` helper, form validation (`data-rules`), accessible menu
@@ -79,4 +93,4 @@ curl http://localhost:3000/api/productos
 ```
 
 ## Changelog
-See `CHANGELOG.md` for versioned history (v0.1.0 → v0.1.3) and pending checklist.
+See `CHANGELOG.md` for versioned history (v0.1.0 → v0.1.4) and pending checklist.

@@ -123,6 +123,108 @@ app.patch("/api/productos/:id/stock", async (req, res) => {
   }
 });
 
+/** ==================== LOTES ==================== */
+
+/** Listar lotes con info de producto */
+app.get("/api/lotes", async (req, res) => {
+  try {
+    const { data, error } = await supabase
+      .from("lote")
+      .select(`
+        *,
+        producto:producto!id_producto (
+          id_producto,
+          nombre
+        )
+      `)
+      .order("created_at", { ascending: false });
+    if (error) throw error;
+    res.json(data);
+  } catch (err) {
+    res.status(500).json({ mensaje: err.message });
+  }
+});
+
+/** Registrar lote de producción: crea lote + actualiza stock producto */
+app.post("/api/lotes", async (req, res) => {
+  try {
+    const { numero_lote, id_producto, cantidad, fecha_produccion, fecha_vencimiento, observaciones } = req.body;
+
+    // Validaciones básicas
+    if (!numero_lote || !numero_lote.trim()) {
+      return res.status(400).json({ mensaje: "El número de lote es obligatorio." });
+    }
+    if (!id_producto) {
+      return res.status(400).json({ mensaje: "Debe seleccionar un producto." });
+    }
+    const cant = Number(cantidad);
+    if (!Number.isFinite(cant) || cant <= 0) {
+      return res.status(400).json({ mensaje: "La cantidad debe ser un número mayor a 0." });
+    }
+    if (!fecha_produccion) {
+      return res.status(400).json({ mensaje: "La fecha de producción es obligatoria." });
+    }
+    if (!fecha_vencimiento) {
+      return res.status(400).json({ mensaje: "La fecha de vencimiento es obligatoria." });
+    }
+    if (new Date(fecha_vencimiento) <= new Date(fecha_produccion)) {
+      return res.status(400).json({ mensaje: "La fecha de vencimiento debe ser posterior a la de producción." });
+    }
+
+    // Verificar que el producto existe
+    const { data: prod, error: errProd } = await supabase
+      .from("producto")
+      .select("*")
+      .eq("id_producto", id_producto)
+      .single();
+    if (errProd) throw errProd;
+    if (!prod) {
+      return res.status(404).json({ mensaje: "Producto no encontrado." });
+    }
+
+    // Verificar unicidad de número de lote
+    const { data: existing } = await supabase
+      .from("lote")
+      .select("id_lote")
+      .eq("numero_lote", numero_lote.trim())
+      .maybeSingle();
+    if (existing) {
+      return res.status(409).json({ mensaje: `Ya existe un lote con el número "${numero_lote}".` });
+    }
+
+    // Transacción lógica: 1) insertar lote, 2) actualizar stock producto
+    const { data: lote, error: errLote } = await supabase
+      .from("lote")
+      .insert([{
+        numero_lote: numero_lote.trim(),
+        id_producto: Number(id_producto),
+        cantidad: cant,
+        fecha_produccion,
+        fecha_vencimiento,
+        observaciones: observaciones || null
+      }])
+      .select()
+      .single();
+    if (errLote) throw errLote;
+
+    // Actualizar stock (entrada)
+    const actual = Number(prod.stock || 0);
+    const nuevo = actual + cant;
+    const { error: errStock } = await supabase
+      .from("producto")
+      .update({ stock: nuevo })
+      .eq("id_producto", id_producto);
+    if (errStock) throw errStock;
+
+    res.status(201).json({
+      lote,
+      producto: { ...prod, stock_anterior: actual, stock_nuevo: nuevo }
+    });
+  } catch (err) {
+    res.status(500).json({ mensaje: err.message });
+  }
+});
+
 app.listen(PORT, () => {
   console.log(`control del pan funcionando en http://localhost:${PORT}`);
 });

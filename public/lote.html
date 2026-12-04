@@ -14,17 +14,17 @@
 <main id="contenido">
 
 <p class="crumb"><a href="inventario.html">Inventario</a> › Registrar lote</p>
-<h1>Registrar lote de producción</h1>
+<h1>Registrar lote de producción</p>
 <p class="lead">Los campos con * son obligatorios.</p>
 <div id="summary" class="alert" role="alert" hidden><b class="ic" aria-hidden="true">!</b><p><strong>El lote no se guardó.</strong> Corrija los campos marcados.</p></div>
 <div id="ok" class="alert" role="status" tabindex="-1" hidden><b class="ic" aria-hidden="true">✓</b><p><strong>Lote registrado.</strong> El stock se actualizó.</p></div>
 <form class="card form2" data-validate data-api="true" novalidate>
- <div class="field" data-rules="req"  data-msg-req="Seleccione un producto."><label for="producto">Producto *</label><select id="producto"><option value="">Seleccione…</option><option>Pan brioche</option><option>Pan con ajonjolí negro</option></select><p class="msg" role="alert"></p></div>
- <div class="field"><label for="nlote">N.º de lote</label><input id="nlote" value="L-261020-B1" readonly aria-describedby="h1"><p class="hint" id="h1">Se genera automáticamente.</p></div>
- <div class="field" data-rules="req,pos" data-msg-req="Escriba la cantidad." data-msg-pos="La cantidad debe ser un número entero mayor que 0." data-demo="La cantidad debe ser un número entero mayor que 0."><label for="cant">Cantidad producida (unidades) *</label><input id="cant" inputmode="numeric" placeholder="Ej. 400"><p class="msg" role="alert"></p></div>
- <div class="field" data-rules="req" data-msg-req="Indique la fecha de producción."><label for="fp">Fecha de producción *</label><input id="fp" type="date" value="2026-10-20"><p class="msg" role="alert"></p></div>
- <div class="field" data-rules="req" data-msg-req="Indique la fecha de vencimiento." data-demo="La fecha de vencimiento debe ser posterior a la de producción."><label for="fv">Fecha de vencimiento *</label><input id="fv" type="date"><p class="msg" role="alert"></p></div>
- <div class="field full"><label for="obs">Observaciones (opcional)</label><textarea id="obs"></textarea></div>
+ <div class="field" data-rules="req" data-msg-req="Seleccione un producto."><label for="producto">Producto *</label><select id="producto"><option value="">Cargando…</option></select><p class="msg" role="alert"></p></div>
+ <div class="field" data-rules="req" data-msg-req="El número de lote es obligatorio."><label for="nlote">N.º de lote *</label><input id="nlote" aria-describedby="h1"><p class="hint" id="h1">Formato: L-YYYYMMDD-XXX (ej. L-20261020-B01). Se sugiere uno automático.</p><p class="msg" role="alert"></p></div>
+ <div class="field" data-rules="req,pos" data-msg-req="Escriba la cantidad." data-msg-pos="La cantidad debe ser un número entero mayor que 0."><label for="cant">Cantidad producida (unidades) *</label><input id="cant" inputmode="numeric" placeholder="Ej. 400"><p class="msg" role="alert"></p></div>
+ <div class="field" data-rules="req" data-msg-req="Indique la fecha de producción."><label for="fp">Fecha de producción *</label><input id="fp" type="date"><p class="msg" role="alert"></p></div>
+ <div class="field" data-rules="req" data-msg-req="Indique la fecha de vencimiento."><label for="fv">Fecha de vencimiento *</label><input id="fv" type="date"><p class="msg" role="alert"></p></div>
+ <div class="field full"><label for="obs">Observaciones (opcional)</label><textarea id="obs" placeholder="Notas adicionales…"></textarea></div>
  <div class="actions full"><a class="btn sec" href="inventario.html">Cancelar</a><button class="btn pri" type="submit">Guardar lote</button></div>
 </form>
 </main>
@@ -34,32 +34,68 @@
   var form = document.querySelector('form[data-api="true"]');
   var sum = document.getElementById('summary');
   var ok = document.getElementById('ok');
+  var productoSel = document.getElementById('producto');
+  var nloteInp = document.getElementById('nlote');
+  var fpInp = document.getElementById('fp');
+  var fvInp = document.getElementById('fv');
   if(!form) return;
-  form.addEventListener('submit', function(e){
-    e.preventDefault();
-    if(sum) sum.hidden = true;
-    // Reutiliza la validación de app.js campo a campo
-    var ok2 = true, first = null;
-    form.querySelectorAll('.field[data-rules]').forEach(function(f){
-      if(!checkField(f)){ ok2 = false; if(!first) first = f.querySelector('input,select,textarea'); }
-    });
-    if(!ok2){ if(sum){ sum.hidden = false; } if(first) first.focus(); return; }
 
-    var producto = document.getElementById('producto');
-    var cant = document.getElementById('cant');
-    var body = {
-      nombre: producto.value,
-      stock: Number(cant.value),
-      precio: 0,
-      id_categoria: null
-    };
-    window.api('/productos', { method: 'POST', body: body }).then(function(){
-      if(ok){ ok.hidden = false; ok.focus(); }
-      form.reset();
-    }).catch(function(err){
-      if(sum){ sum.hidden = false; sum.querySelector('p').textContent = 'No se guardó el lote: ' + (err.message || err); }
+  // Generar número de lote sugerido: L-YYYYMMDD-XXX (XXX = secuencial simple)
+  function sugerirNumeroLote(){
+    var hoy = new Date();
+    var y = hoy.getFullYear();
+    var m = String(hoy.getMonth()+1).padStart(2,'0');
+    var d = String(hoy.getDate()).padStart(2,'0');
+    var rnd = String(Math.floor(Math.random()*900)+100); // 100-999
+    return 'L-' + y + m + d + '-' + rnd;
+  }
+  nloteInp.value = sugerirNumeroLote();
+
+  // Fechas por defecto: hoy y +30 días
+  var hoyStr = new Date().toISOString().split('T')[0];
+  fpInp.value = hoyStr;
+  fvInp.value = hoyStr;
+
+  // Cargar productos al iniciar
+  window.api('/productos').then(function(prods){
+    productoSel.innerHTML = '<option value="">Seleccione…</option>';
+    (prods||[]).forEach(function(p){
+      var opt = document.createElement('option');
+      opt.value = p.id_producto;
+      opt.textContent = p.nombre + (p.stock != null ? ' (stock: '+p.stock+')' : '');
+      productoSel.appendChild(opt);
     });
+  }).catch(function(err){
+    productoSel.innerHTML = '<option value="">Error al cargar productos</option>';
+    console.error(err);
   });
+
+  // Validación extra: fv > fp
+  function validarFechas(){
+    var fp = fpInp.value;
+    var fv = fvInp.value;
+    if(fp && fv && fv <= fp){
+      setErr(fvInp.closest('.field'), true, 'La fecha de vencimiento debe ser posterior a la de producción.');
+      return false;
+    }
+    setErr(fvInp.closest('.field'), false);
+    return true;
+  }
+  [fpInp, fvInp].forEach(function(inp){
+    inp.addEventListener('change', validarFechas);
+  });
+
+  // Helper setErr local (duplicado de app.js para no depender de scope)
+  function setErr(f,on,txt){
+    if(!f) return;
+    f.classList.toggle('err',on);
+    var i=f.querySelector('input,select,textarea');
+    if(i){ i.setAttribute('aria-invalid',on); }
+    var m=f.querySelector('.msg');
+    if(m&&txt) m.textContent=txt;
+  }
+
+  // Validación de campo (reusa lógica de app.js)
   function checkField(f){
     var i = f.querySelector('input,select,textarea');
     if(!i) return true;
@@ -70,11 +106,47 @@
       var pass = false;
       if(rule==='req') pass = v.trim()!=='';
       else if(rule==='pos') pass = /^\d+$/.test(v) && parseInt(v,10)>0;
-      if(!pass){ f.classList.add('err'); i.setAttribute('aria-invalid','true'); var m=f.querySelector('.msg'); if(m) m.textContent = f.getAttribute('data-msg-'+rule)||'Dato no válido.'; return false; }
+      if(!pass){ setErr(f,true,f.getAttribute('data-msg-'+rule)||'Dato no válido.'); return false; }
     }
-    f.classList.remove('err'); i.setAttribute('aria-invalid','false'); var m=f.querySelector('.msg'); if(m) m.textContent='';
-    return true;
+    setErr(f,false); return true;
   }
+
+  form.addEventListener('submit', function(e){
+    e.preventDefault();
+    if(sum) sum.hidden = true;
+    if(ok) ok.hidden = true;
+
+    // Validar campos con data-rules
+    var okAll = true, first = null;
+    form.querySelectorAll('.field[data-rules]').forEach(function(f){
+      if(!checkField(f)){ okAll = false; if(!first) first = f.querySelector('input,select,textarea'); }
+    });
+    // Validar fechas
+    if(!validarFechas()){ okAll = false; if(!first) first = fvInp; }
+    if(!okAll){ if(sum){ sum.hidden = false; } if(first) first.focus(); return; }
+
+    var body = {
+      numero_lote: nloteInp.value.trim(),
+      id_producto: Number(productoSel.value),
+      cantidad: Number(document.getElementById('cant').value),
+      fecha_produccion: fpInp.value,
+      fecha_vencimiento: fvInp.value,
+      observaciones: document.getElementById('obs').value.trim() || null
+    };
+
+    window.api('/lotes', { method: 'POST', body: body }).then(function(res){
+      if(ok){
+        ok.querySelector('p').textContent = 'Lote ' + res.lote.numero_lote + ' registrado. Stock: ' + res.producto.stock_anterior + ' → ' + res.producto.stock_nuevo;
+        ok.hidden = false; ok.focus();
+      }
+      form.reset();
+      nloteInp.value = sugerirNumeroLote();
+      fpInp.value = hoyStr;
+      fvInp.value = hoyStr;
+    }).catch(function(err){
+      if(sum){ sum.hidden = false; sum.querySelector('p').textContent = 'No se guardó el lote: ' + (err.message || err); }
+    });
+  });
 })();
 </script>
 </body>

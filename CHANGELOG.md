@@ -172,6 +172,54 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1
 
 ---
 
+## [v0.1.4] — 2026-12-04 — Lotes reales: tabla, API y frontend con trazabilidad
+
+### [Agregado]
+- **Tabla `lote` en Supabase** (SQL para migración):
+  ```sql
+  CREATE TABLE lote (
+    id_lote SERIAL PRIMARY KEY,
+    numero_lote TEXT NOT NULL UNIQUE,
+    id_producto INT NOT NULL REFERENCES producto(id_producto),
+    cantidad INT NOT NULL CHECK (cantidad > 0),
+    fecha_produccion DATE NOT NULL,
+    fecha_vencimiento DATE NOT NULL,
+    observaciones TEXT,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+  );
+  CREATE INDEX idx_lote_producto ON lote(id_producto);
+  CREATE INDEX idx_lote_fecha ON lote(fecha_produccion);
+  ```
+  **Por qué**: Trazabilidad completa de cada producción (qué, cuánto, cuándo, vencimiento, lote único).
+
+- **Endpoints API para lotes** (`server.js`):
+  - `GET /api/lotes` — lista lotes con join a `producto` (nombre), orden descendente por fecha
+  - `POST /api/lotes` — registra lote **y** actualiza stock del producto (entrada) en transacción lógica:
+    - Body: `{ numero_lote, id_producto, cantidad, fecha_produccion, fecha_vencimiento, observaciones }`
+    - Validaciones: lote único, producto existe, cantidad > 0, vencimiento > producción
+    - Respuesta 201: `{ lote, producto: { ..., stock_anterior, stock_nuevo } }`
+    - Errores: 400 (validación), 404 (producto), 409 (lote duplicado), 500 (BD)
+
+- **`lote.html` reescrito completamente** para consumir API real:
+  - Carga productos en `<select>` desde `GET /api/productos` al iniciar
+  - Genera nº lote sugerido automático (`L-YYYYMMDD-XXX`)
+  - Fechas por defecto: hoy y hoy (usuario ajusta)
+  - Validación cliente: requeridos, cantidad positiva, `fecha_vencimiento > fecha_produccion`
+  - Envía todos los campos a `POST /api/lotes`
+  - Muestra feedback con nº lote y cambio de stock
+
+### [Modificado]
+- **`lote.html`** — Antes: maqueta que hacía `POST /api/productos` perdiendo datos de lote. Ahora: formulario completo con trazabilidad real.
+- **`server.js`** — Agregados endpoints `/api/lotes` (GET/POST) al final del archivo.
+
+### [Detalle técnico]
+- **Archivos creados/modificados**: `server.js` (endpoints), `public/lote.html` (reescrito)
+- **Patrón**: Transacción lógica en dos pasos (INSERT lote → UPDATE producto.stock) — si falla el 2º, el lote queda creado (se podría compensar con DELETE en catch, pero se deja para simplicidad MVP)
+- **Unicidad**: `numero_lote UNIQUE` en BD + check en API (409)
+- **FK**: `id_producto REFERENCES producto(id_producto)` — integridad referencial
+
+---
+
 ## [v0.2.0] — 2026-12-04 — Próximos pasos (plantilla)
 
 ### [Pendiente] — Prioridad alta
@@ -222,9 +270,10 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1
 | 2026-12-03 | Andres | API Productos: GET (listar), POST (crear con stock), PATCH (actualizar stock entrada/salida/merma/ajuste) | `server.js` | ✅ Hecho |
 | 2026-12-04 | Andres | Verificación flujo completo: dotenv → supabase client → endpoints; limpieza imports | `server.js` | ✅ Hecho |
 | 2026-12-04 | Andres | Documentación CHANGELOG reconstruida desde día 1 con detalle técnico y bitácora | `CHANGELOG.md` | ✅ Hecho |
-| 2026-12-05 | — | *(Pendiente)* Crear tablas en Supabase + probar conexión real | — | ⏳ Pendiente |
+| 2026-12-04 | Andres | **Lotes reales**: tabla `lote` + endpoints GET/POST `/api/lotes` + `lote.html` reescrito con trazabilidad | `server.js`, `public/lote.html` | ✅ Hecho |
+| 2026-12-05 | — | *(Pendiente)* Crear tablas en Supabase (categoria, producto, lote) + probar conexión real | — | ⏳ Pendiente |
 | 2026-12-05 | — | *(Pendiente)* Conectar `pedido.html` y `empleado.html` a API | `pedido.html`, `empleado.html`, `server.js` | ⏳ Pendiente |
-| 2026-12-05 | — | *(Pendiente)* Endpoints para lotes/movimientos si se requiere persistencia propia | `server.js`, `lote.html`, `movimiento.html` | ⏳ Pendiente |
+| 2026-12-05 | — | *(Pendiente)* Endpoint para movimientos (persistencia propia tabla `movimiento`) | `server.js`, `movimiento.html` | ⏳ Pendiente |
 
 ---
 
@@ -264,12 +313,15 @@ Cada vez que realicen un cambio en el proyecto, agreguen una entrada nueva **al 
 - [ ] `GET /api/productos` lista productos (o array vacío si no hay datos)
 - [ ] `POST /api/productos` crea producto con stock
 - [ ] `PATCH /api/productos/:id/stock` actualiza stock (entrada/salida/merma/ajuste)
+- [ ] **`GET /api/lotes` lista lotes con info de producto**
+- [ ] **`POST /api/lotes` registra lote + actualiza stock producto**
 - [ ] Frontend: `inventario.html` muestra KPIs y tabla
-- [ ] Frontend: `lote.html` registra lote → POST a `/api/productos`
+- [ ] **Frontend: `lote.html` registra lote → POST a `/api/lotes` (trazabilidad completa)**
 - [ ] Frontend: `movimiento.html` registra movimiento → PATCH a `/api/productos/:id/stock`
 - [ ] Variables de entorno en `.env` (no commiteado): `SUPABASE_URL`, `SUPABASE_KEY`, `PORT`
 - [ ] Tabla `producto` en Supabase con columna `stock INTEGER NOT NULL DEFAULT 0`
 - [ ] Tabla `categoria` en Supabase (para FK de productos)
+- [ ] **Tabla `lote` en Supabase (trazabilidad: numero_lote UNIQUE, id_producto FK, fechas, cantidad)**
 - [ ] Documentación final en `CHANGELOG.md` actualizada
 - [ ] Repositorio Git inicializado (`git init`, `git add .`, `git commit -m "chore: initial commit"`)
 
