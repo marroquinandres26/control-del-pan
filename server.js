@@ -68,6 +68,51 @@ async function disponibleLote(lote) {
   return calcularDisponible(lote, data || []);
 }
 
+/** Fecha de hoy en formato YYYY-MM-DD (hora local del servidor). */
+function hoyISO() {
+  const d = new Date();
+  const local = new Date(d.getTime() - d.getTimezoneOffset() * 60000);
+  return local.toISOString().slice(0, 10);
+}
+
+/**
+ * Disponibilidad vendible por producto: suma el saldo de sus lotes vigentes
+ * (fecha_vencimiento >= hoy). Devuelve un Map id_producto ->
+ * { disponible, lotes: [{ ..., disponible }] } ordenado por vencimiento.
+ *
+ * Los lotes vencidos no se ofrecen para pedidos nuevos.
+ */
+async function disponibilidadVendible() {
+  const hoy = hoyISO();
+
+  const { data: lotes, error: errLotes } = await supabase
+    .from("lote")
+    .select("id_lote, numero_lote, cantidad, fecha_vencimiento, id_producto")
+    .gte("fecha_vencimiento", hoy)
+    .order("fecha_vencimiento", { ascending: true })
+    .order("id_lote", { ascending: true });
+  if (errLotes) throw errLotes;
+
+  const { data: movs, error: errMov } = await supabase
+    .from("movimiento")
+    .select("id_lote, tipo, cantidad, motivo")
+    .order("id_movimiento", { ascending: true });
+  if (errMov) throw errMov;
+
+  const mapa = new Map();
+  for (const lote of lotes || []) {
+    const disp = calcularDisponible(lote, movs || []);
+    if (disp <= 0) continue;
+    if (!mapa.has(lote.id_producto)) {
+      mapa.set(lote.id_producto, { disponible: 0, lotes: [] });
+    }
+    const entrada = mapa.get(lote.id_producto);
+    entrada.disponible += disp;
+    entrada.lotes.push({ ...lote, disponible: disp });
+  }
+  return mapa;
+}
+
 /** Páginas internas que requieren sesión. */
 const PAGINAS_PROTEGIDAS = [
   "/inventario.html",
@@ -545,6 +590,461 @@ app.post("/api/movimientos", requireAuth, async (req, res) => {
       disponible_lote_nuevo: dispLoteNuevo
     });
   } catch (err) {
+    res.status(500).json({ mensaje: err.message });
+  }
+});
+
+/** ==================== PEDIDOS ==================== */
+
+/** Listar clientes */
+app.get("/api/clientes", requireAuth, async (req, res) => {
+  try {
+    const { data, error } = await supabase
+      .from("cliente")
+      .select("id_cliente, nombre, documento, telefono, direccion")
+      .order("nombre", { ascending: true });
+    if (error) throw error;
+    res.json(data);
+  } catch (err) {
+    res.status(500).json({ mensaje: err.message });
+  }
+});
+
+/** Registrar cliente */
+app.post("/api/clientes", requireAuth, async (req, res) => {
+  try {
+    const { nombre, documento, telefono, direccion } = req.body;
+
+    if (!nombre || !String(nombre).trim()) {
+      return res.status(400).json({ mensaje: "El nombre o razón social es obligatorio." });
+    }
+    if (!documento || !String(documento).trim()) {
+      return res.status(400).json({ mensaje: "El documento o NIT es obligatorio." });
+    }
+    if (!telefono || !String(telefono).trim()) {
+      return res.status(400).json({ mensaje: "El teléfono del cliente es obligatorio." });
+    }
+    if (String(nombre).trim().length > 100) {
+      return res.status(400).json({ mensaje: "El nombre no puede superar 100 caracteres." });
+    }
+    if (String(documento).trim().length > 20) {
+      return res.status(400).json({ mensaje: "El documento no puede superar 20 caracteres." });
+    }
+    if (String(telefono).trim().length > 20) {
+      return res.status(400).json({ mensaje: "El teléfono no puede superar 20 caracteres." });
+    }
+
+    const { data, error } = await supabase
+      .from("cliente")
+      .insert([{
+        nombre: String(nombre).trim(),
+        documento: String(documento).trim(),
+        telefono: String(telefono).trim(),
+        direccion: direccion && String(direccion).trim() ? String(direccion).trim() : null
+      }])
+      .select("id_cliente, nombre, documento, telefono, direccion")
+      .single();
+
+    if (error) {
+      if (/duplicate|unique/i.test(error.message)) {
+        return res.status(409).json({ mensaje: "Ya existe un cliente con ese documento." });
+      }
+      throw error;
+    }
+    res.status(201).json(data);
+  } catch (err) {
+    res.status(500).json({ mensaje: err.message });
+  }
+});
+
+/** Listar pedidos con cliente, empleado, detalle y factura */
+app.get("/api/pedidos", requireAuth, async (req, res) => {
+  try {
+    const { data, error } = await supabase
+      .from("pedido")
+      .select(`
+        id_pedido,
+        fecha_pedido,
+        fecha_entrega,
+        estado,
+        id_cliente,
+        id_empleado,
+        cliente:cliente!id_cliente (
+          id_cliente,
+          nombre,
+          documento,
+          telefono,
+          direccion
+        ),
+        empleado:empleado!id_empleado (
+          id_empleado,
+          nombres,
+          apellidos
+        ),
+        detalle_pedido (
+          id_detalle,
+          cantidad,
+          precio_unitario,
+          id_producto,
+          producto:producto!id_producto (
+            id_producto,
+            nombre
+          )
+        ),
+        factura (
+          id_factura,
+          fecha,
+          total
+        )
+      `)
+      .order("fecha_pedido", { ascending: false })
+      .limit(200);
+    if (error) throw error;
+    res.json(data);
+  } catch (err) {
+    res.status(500).json({ mensaje: err.message });
+  }
+});
+
+/**
+ * Registrar pedido.
+ *
+ * Reglas de negocio:
+ * - El pedido nace en estado "pendiente".
+ * - Descuenta inventario de inmediato, asignando primero los lotes que
+ *   vencen antes (FIFO por fecha_vencimiento) y solo lotes vigentes.
+ * - Cada asignación crea un movimiento de "salida" en el lote.
+ * - Genera la factura con el total (cantidad × precio_unitario).
+ * - Si algo falla, se compensa: se revierten stock, movimientos, detalle,
+ *   factura y pedido.
+ */
+app.post("/api/pedidos", requireAuth, async (req, res) => {
+  const movimientosCreados = [];
+  const stocksOriginales = new Map();
+  let pedidoId = null;
+
+  try {
+    const { id_cliente, fecha_entrega, items } = req.body;
+
+    if (!id_cliente || !Number.isInteger(Number(id_cliente)) || Number(id_cliente) <= 0) {
+      return res.status(400).json({ mensaje: "Debe seleccionar un cliente válido." });
+    }
+    if (!fecha_entrega || !/^\d{4}-\d{2}-\d{2}$/.test(String(fecha_entrega))) {
+      return res.status(400).json({ mensaje: "La fecha de entrega no es válida." });
+    }
+    if (fecha_entrega < hoyISO()) {
+      return res.status(400).json({ mensaje: "La fecha de entrega no puede ser anterior a hoy." });
+    }
+    if (!Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ mensaje: "Agregue al menos un producto al pedido." });
+    }
+
+    // Validar líneas y evitar productos repetidos.
+    const vistos = new Set();
+    const lineas = [];
+    for (const item of items) {
+      const idProducto = Number(item.id_producto);
+      const cant = Number(item.cantidad);
+      if (!Number.isInteger(idProducto) || idProducto <= 0) {
+        return res.status(400).json({ mensaje: "Cada línea debe tener un producto válido." });
+      }
+      if (vistos.has(idProducto)) {
+        return res.status(400).json({ mensaje: "Un producto no puede repetirse en el mismo pedido." });
+      }
+      vistos.add(idProducto);
+      if (!Number.isInteger(cant) || cant <= 0) {
+        return res.status(400).json({ mensaje: "Cada cantidad debe ser un entero mayor a 0." });
+      }
+      let precio = item.precio_unitario != null ? Number(item.precio_unitario) : null;
+      if (precio != null && (!Number.isFinite(precio) || precio < 0)) {
+        return res.status(400).json({ mensaje: "El precio unitario debe ser un número mayor o igual a 0." });
+      }
+      lineas.push({ id_producto: idProducto, cantidad: cant, precio_unitario: precio });
+    }
+
+    // Cliente
+    const { data: cliente, error: errCli } = await supabase
+      .from("cliente")
+      .select("id_cliente, nombre, documento, telefono, direccion")
+      .eq("id_cliente", Number(id_cliente))
+      .maybeSingle();
+    if (errCli) throw errCli;
+    if (!cliente) {
+      return res.status(404).json({ mensaje: "Cliente no encontrado." });
+    }
+
+    // Disponibilidad por producto (solo lotes vigentes).
+    const dispMap = await disponibilidadVendible();
+
+    // Resolver producto, precio y asignación FIFO por lote.
+    const planes = [];
+    for (const linea of lineas) {
+      const { data: prod, error: errProd } = await supabase
+        .from("producto")
+        .select("id_producto, nombre, precio, stock")
+        .eq("id_producto", linea.id_producto)
+        .maybeSingle();
+      if (errProd) throw errProd;
+      if (!prod) {
+        return res.status(404).json({ mensaje: `Producto ${linea.id_producto} no encontrado.` });
+      }
+
+      const info = dispMap.get(prod.id_producto) || { disponible: 0, lotes: [] };
+      if (info.disponible < linea.cantidad) {
+        return res.status(400).json({
+          mensaje: `No hay existencias suficientes de ${prod.nombre}. Disponible: ${info.disponible} und.`
+        });
+      }
+      if (Number(prod.stock || 0) < linea.cantidad) {
+        return res.status(400).json({
+          mensaje: `Stock insuficiente de ${prod.nombre}. Disponible: ${Number(prod.stock || 0)} und.`
+        });
+      }
+
+      const precio = linea.precio_unitario != null
+        ? linea.precio_unitario
+        : Number(prod.precio || 0);
+
+      let restante = linea.cantidad;
+      const asignaciones = [];
+      for (const lote of info.lotes) {
+        if (restante <= 0) break;
+        const tomar = Math.min(restante, lote.disponible);
+        if (tomar > 0) {
+          asignaciones.push({
+            id_lote: lote.id_lote,
+            numero_lote: lote.numero_lote,
+            cantidad: tomar
+          });
+          restante -= tomar;
+        }
+      }
+      if (restante > 0) {
+        return res.status(400).json({ mensaje: `No se pudo asignar inventario de ${prod.nombre}.` });
+      }
+
+      planes.push({
+        producto: prod,
+        cantidad: linea.cantidad,
+        precio_unitario: Math.round(precio * 100) / 100,
+        asignaciones
+      });
+    }
+
+    // 1) Crear el pedido.
+    const { data: pedido, error: errPed } = await supabase
+      .from("pedido")
+      .insert([{
+        fecha_entrega,
+        estado: "pendiente",
+        id_cliente: Number(id_cliente),
+        id_empleado: req.session.user.id_empleado
+      }])
+      .select()
+      .single();
+    if (errPed) throw errPed;
+    pedidoId = pedido.id_pedido;
+
+    // 2) Guardar el detalle.
+    const { data: detalles, error: errDet } = await supabase
+      .from("detalle_pedido")
+      .insert(planes.map(p => ({
+        cantidad: p.cantidad,
+        precio_unitario: p.precio_unitario,
+        id_pedido: pedido.id_pedido,
+        id_producto: p.producto.id_producto
+      })))
+      .select();
+    if (errDet) throw errDet;
+
+    // 3) Registrar salidas por lote (FIFO).
+    for (const plan of planes) {
+      for (const asig of plan.asignaciones) {
+        const { data: mov, error: errMov } = await supabase
+          .from("movimiento")
+          .insert([{
+            tipo: "salida",
+            cantidad: asig.cantidad,
+            motivo: `Pedido #${pedido.id_pedido} · ${cliente.nombre}`,
+            id_lote: asig.id_lote,
+            id_empleado: req.session.user.id_empleado
+          }])
+          .select("id_movimiento")
+          .single();
+        if (errMov) throw errMov;
+        movimientosCreados.push(mov.id_movimiento);
+      }
+    }
+
+    // 4) Descontar stock del producto.
+    for (const plan of planes) {
+      stocksOriginales.set(plan.producto.id_producto, Number(plan.producto.stock || 0));
+    }
+    for (const plan of planes) {
+      const { error: errStock } = await supabase
+        .from("producto")
+        .update({ stock: stocksOriginales.get(plan.producto.id_producto) - plan.cantidad })
+        .eq("id_producto", plan.producto.id_producto);
+      if (errStock) throw errStock;
+    }
+
+    // 5) Generar la factura.
+    const total = Math.round(
+      planes.reduce((s, p) => s + p.cantidad * p.precio_unitario, 0) * 100
+    ) / 100;
+
+    const { data: factura, error: errFac } = await supabase
+      .from("factura")
+      .insert([{ total, id_pedido: pedido.id_pedido }])
+      .select()
+      .single();
+    if (errFac) throw errFac;
+
+    res.status(201).json({
+      pedido: { ...pedido, cliente, detalles, factura },
+      resumen: {
+        unidades: planes.reduce((s, p) => s + p.cantidad, 0),
+        total,
+        asignaciones: planes.map(p => ({
+          producto: p.producto.nombre,
+          lotes: p.asignaciones
+        }))
+      }
+    });
+  } catch (err) {
+    // Compensación: dejar la base como estaba antes del intento.
+    try {
+      if (pedidoId) {
+        await supabase.from("factura").delete().eq("id_pedido", pedidoId);
+        await supabase.from("detalle_pedido").delete().eq("id_pedido", pedidoId);
+      }
+      if (movimientosCreados.length) {
+        await supabase.from("movimiento").delete().in("id_movimiento", movimientosCreados);
+      }
+      for (const [idProd, stock] of stocksOriginales) {
+        await supabase.from("producto").update({ stock }).eq("id_producto", idProd);
+      }
+      if (pedidoId) {
+        await supabase.from("pedido").delete().eq("id_pedido", pedidoId);
+      }
+    } catch (e) {
+      // Compensación de mejor esfuerzo.
+    }
+    res.status(500).json({ mensaje: err.message });
+  }
+});
+
+/**
+ * Cambiar el estado de un pedido pendiente.
+ * - entregado: solo cambia el estado (el inventario ya se descontó al crear).
+ * - cancelado: repone el inventario de los lotes usados y devuelve el stock.
+ */
+app.patch("/api/pedidos/:id/estado", requireAuth, async (req, res) => {
+  const ESTADOS = ["entregado", "cancelado"];
+  const { id } = req.params;
+  const { estado } = req.body;
+
+  if (!ESTADOS.includes(estado)) {
+    return res.status(400).json({ mensaje: "Estado inválido. Use entregado o cancelado." });
+  }
+
+  const entradasCreadas = [];
+  const stocksOriginales = new Map();
+
+  try {
+    const { data: pedido, error: errPed } = await supabase
+      .from("pedido")
+      .select("id_pedido, estado, id_cliente, cliente:cliente!id_cliente (nombre)")
+      .eq("id_pedido", id)
+      .maybeSingle();
+    if (errPed) throw errPed;
+    if (!pedido) {
+      return res.status(404).json({ mensaje: "Pedido no encontrado." });
+    }
+    if (pedido.estado !== "pendiente") {
+      return res.status(409).json({ mensaje: `El pedido ya está ${pedido.estado}; no se puede cambiar.` });
+    }
+
+    if (estado === "cancelado") {
+      const prefijo = `Pedido #${pedido.id_pedido} · `;
+      const { data: salidas, error: errSal } = await supabase
+        .from("movimiento")
+        .select("id_movimiento, cantidad, id_lote, lote:lote!id_lote (id_producto)")
+        .eq("tipo", "salida")
+        .like("motivo", prefijo + "%");
+      if (errSal) throw errSal;
+      if (!salidas || !salidas.length) {
+        return res.status(409).json({
+          mensaje: "No se encontraron movimientos de inventario para este pedido; no se puede cancelar."
+        });
+      }
+
+      const porProducto = new Map();
+      const entradas = [];
+      for (const s of salidas) {
+        const idProd = s.lote && s.lote.id_producto;
+        const cant = Number(s.cantidad || 0);
+        if (!idProd || cant <= 0) continue;
+        porProducto.set(idProd, (porProducto.get(idProd) || 0) + cant);
+        entradas.push({
+          tipo: "entrada",
+          cantidad: cant,
+          motivo: `Cancelación del pedido #${pedido.id_pedido}`,
+          id_lote: s.id_lote,
+          id_empleado: req.session.user.id_empleado
+        });
+      }
+      if (!entradas.length) {
+        return res.status(409).json({ mensaje: "No se pudieron reconstruir las unidades del pedido." });
+      }
+
+      for (const idProd of porProducto.keys()) {
+        const { data: prod, error: errProd } = await supabase
+          .from("producto")
+          .select("stock")
+          .eq("id_producto", idProd)
+          .single();
+        if (errProd) throw errProd;
+        stocksOriginales.set(idProd, Number(prod.stock || 0));
+      }
+
+      const { data: creadas, error: errEnt } = await supabase
+        .from("movimiento")
+        .insert(entradas)
+        .select("id_movimiento");
+      if (errEnt) throw errEnt;
+      (creadas || []).forEach(m => entradasCreadas.push(m.id_movimiento));
+
+      for (const [idProd, cant] of porProducto) {
+        const { error: errStock } = await supabase
+          .from("producto")
+          .update({ stock: stocksOriginales.get(idProd) + cant })
+          .eq("id_producto", idProd);
+        if (errStock) throw errStock;
+      }
+    }
+
+    const { data: actualizado, error: errUpd } = await supabase
+      .from("pedido")
+      .update({ estado })
+      .eq("id_pedido", id)
+      .select()
+      .single();
+    if (errUpd) throw errUpd;
+
+    res.json({ pedido: actualizado });
+  } catch (err) {
+    // Compensación de mejor esfuerzo si falló la cancelación.
+    try {
+      if (entradasCreadas.length) {
+        await supabase.from("movimiento").delete().in("id_movimiento", entradasCreadas);
+      }
+      for (const [idProd, stock] of stocksOriginales) {
+        await supabase.from("producto").update({ stock }).eq("id_producto", idProd);
+      }
+    } catch (e) {
+      // Compensación de mejor esfuerzo.
+    }
     res.status(500).json({ mensaje: err.message });
   }
 });

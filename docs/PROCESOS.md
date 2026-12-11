@@ -1,0 +1,527 @@
+# Procesos del sistema — Control del Pan
+
+Documentación de los procesos de negocio y técnicos implementados en el sistema de inventario de la Distribuidora de Pan de Hamburguesa.
+
+- **Última actualización:** 2026-12-11
+- **Alcance:** autenticación, lotes, movimientos, clientes, pedidos, panel de inventario y empleados.
+- **Fuente de verdad:** `server.js`, `public/*.html`, `public/js/app.js` y el esquema de Supabase descrito en `AGENTS.md`.
+- **Historial de cambios:** `CHANGELOG.md`.
+
+---
+
+## 1. Arquitectura y convenciones
+
+### 1.1 Capas
+
+| Capa | Responsabilidad | Archivos |
+|---|---|---|
+| Presentación | Formularios, tablas, alertas y resumen en vivo | `public/*.html`, `public/css/styles.css` |
+| Cliente HTTP | `window.api()` centraliza `fetch`, JSON, errores y redirección por 401 | `public/js/app.js` |
+| API | Validación, reglas de negocio, transacciones lógicas y compensaciones | `server.js` |
+| Persistencia | Tablas relacionales y consultas con *joins* | Supabase (PostgreSQL) |
+| Configuración | Credenciales y secreto de sesión fuera del repositorio | `.env` + `dotenv` |
+
+### 1.2 Orden del middleware
+
+El orden es intencional y no debe alterarse:
+
+```
+express-session
+  → guard de páginas protegidas
+  → express.json()
+  → express.static(public/)
+  → rutas /api/*
+```
+
+El guard de páginas corre **antes** del estático para que un usuario sin sesión no pueda descargar `inventario.html`, `lote.html`, etc.; se le redirige a `/index.html`.
+
+### 1.3 Formato de errores
+
+Toda la API responde con `{ "mensaje": "..." }` y uno de estos estados:
+
+| Código | Significado |
+|---|---|
+| 400 | Datos inválidos o regla de negocio incumplida |
+| 401 | Sin sesión o credenciales incorrectas |
+| 404 | Recurso inexistente |
+| 409 | Conflicto (duplicado o estado no modificable) |
+| 500 | Fallo de base de datos o del servidor |
+
+`window.api()` convierte cualquier respuesta no exitosa en un `Error` con el `mensaje` del servidor y redirige al login ante un 401 (excepto en `/login`).
+
+### 1.4 Regla transversal: inventario en dos capas
+
+```
+lote.cantidad + movimientos  →  disponible real del lote
+producto.stock               →  total corriente del producto
+```
+
+Toda operación que mueve inventario debe actualizar **ambas** capas y dejar un movimiento que lo explique. La única excepción histórica es `PATCH /api/productos/:id/stock`, que se conserva por compatibilidad pero **no** genera movimiento.
+
+---
+
+## 2. Proceso: autenticación y sesión
+
+### 2.1 Objetivo
+Permitir el acceso solo a empleados registrados y proteger tanto las páginas como la API.
+
+### 2.2 Flujo de inicio de sesión
+
+```
+index.html
+  → POST /api/login { correo, clave }
+  → server: valida campos
+  → Supabase: empleado por correo (ilike, maybeSingle)
+  → bcrypt.compare(clave, password_hash)
+  → req.session.user = { id_empleado, nombres, apellidos, correo, id_cargo }
+  → Set-Cookie connect.sid (httpOnly, sameSite=lax, 8 h)
+  → redirección a inventario.html
+```
+
+### 2.3 Validaciones y respuestas
+
+| Caso | Respuesta |
+|---|---|
+| Falta correo o clave | `400` “Correo y contraseña son obligatorios.” |
+| Correo inexistente o sin `password_hash` | `401` “Correo o contraseña incorrectos.” |
+| Contraseña incorrecta | `401` “Correo o contraseña incorrectos.” |
+| Credenciales válidas | `200 { usuario }` + cookie de sesión |
+
+El mensaje de error es **genérico** a propósito: no revela si el correo existe (evita enumeración de usuarios).
+
+### 2.4 Cierre de sesión y consulta
+
+| Endpoint | Comportamiento |
+|---|---|
+| `POST /api/logout` | Destruye la sesión y limpia `connect.sid` |
+| `GET /api/me` | Devuelve el usuario en sesión; `401` si no hay |
+
+### 2.5 Protección
+
+- **API:** `requireAuth` se aplica a todos los endpoints de negocio; sin sesión responde `401`.
+- **Páginas:** `/inventario.html`, `/lote.html`, `/movimiento.html`, `/pedido.html`, `/empleado.html` y `/error.html` redirigen a `/index.html` sin sesión.
+- **Cliente:** `window.api()` también redirige al login si recibe `401`.
+- **Contraseñas:** se almacenan con `bcrypt` (10 rondas) en `empleado.password_hash`; nunca en texto plano.
+
+### 2.6 Decisiones y deuda
+
+- La sesión dura **8 horas** (`maxAge`). El documento de requisitos menciona 15 minutos; si se adopta ese valor hay que cambiar `server.js` o ajustar el requisito.
+- El `SESSION_SECRET` debe existir en `.env`; el valor de respaldo del código es solo para desarrollo.
+- No hay límite de intentos fallidos ni bloqueo temporal (el documento menciona 3 intentos).
+
+---
+
+## 3. Proceso: registro de lote de producción
+
+### 3.1 Objetivo
+Dar de alta una producción con trazabilidad: qué producto, cuánto, cuándo se produjo y cuándo vence.
+
+### 3.2 Entrada
+
+`POST /api/lotes` con:
+
+```json
+{
+  "numero_lote": "L-20261211-001",
+  "id_producto": 21,
+  "cantidad": 10,
+  "fecha_produccion": "2026-12-11",
+  "fecha_vencimiento": "2026-12-21",
+  "observaciones": "Producción de la mañana"
+}
+```
+
+La página `public/lote.html` carga los productos desde `GET /api/productos`, sugiere un número `L-YYYYMMDD-XXX` y valida fechas antes de enviar.
+
+### 3.3 Validaciones
+
+| Regla | Respuesta |
+|---|---|
+| Número de lote obligatorio | `400` |
+| Producto obligatorio | `400` |
+| Cantidad numérica > 0 | `400` |
+| Fechas de producción y vencimiento obligatorias | `400` |
+| Vencimiento posterior a producción | `400` |
+| Producto existente | `404` |
+| Número de lote único | `409` |
+
+### 3.4 Transacción lógica
+
+1. Se inserta el `lote`.
+2. Se inserta un movimiento `entrada` con motivo `Producción del lote <numero>` y `id_empleado` de la sesión.
+3. Se suma la cantidad a `producto.stock`.
+4. Se responde `201` con lote, movimiento y `stock_anterior → stock_nuevo`.
+
+**Compensaciones**
+
+- Si falla el movimiento: se elimina el lote creado.
+- Si falla la actualización de stock: se eliminan movimiento y lote.
+- El objetivo es no dejar un lote sin su entrada o sin stock.
+
+### 3.5 Efecto en el inventario
+
+El lote nace con su entrada registrada. Por eso `calcularDisponible` parte de 0 para lotes nuevos y reconstruye el saldo desde el historial. Los lotes antiguos sin entrada inicial usan `lote.cantidad` como saldo base.
+
+---
+
+## 4. Proceso: movimiento de inventario
+
+### 4.1 Objetivo
+Registrar entradas, salidas, mermas y ajustes **por lote**, dejando historial auditable y manteniendo el stock del producto alineado.
+
+### 4.2 Entrada
+
+`POST /api/movimientos` con:
+
+```json
+{ "id_lote": 3, "tipo": "salida", "cantidad": 2, "motivo": "Despacho a cliente" }
+```
+
+`public/movimiento.html` carga los lotes con `GET /api/lotes`, muestra stock del producto y disponible del lote, y luego lista el historial con `GET /api/movimientos`.
+
+### 4.3 Validaciones
+
+| Regla | Respuesta |
+|---|---|
+| Lote obligatorio | `400` |
+| Tipo en `{entrada, salida, ajuste, merma}` | `400` |
+| Cantidad entera > 0 | `400` |
+| Motivo obligatorio | `400` |
+| Lote existente | `404` |
+| Salida/merma ≤ disponible del lote | `400` |
+| Salida/merma ≤ stock del producto | `400` |
+| Ajuste que deje stock negativo | `400` |
+
+### 4.4 Cálculo del disponible
+
+`calcularDisponible(lote, movimientos)`:
+
+```
+si existe un movimiento "Producción del lote ...":
+    disponible = 0
+si no (lote antiguo):
+    disponible = lote.cantidad
+
+para cada movimiento del lote, en orden:
+    entrada  → disponible += cantidad
+    salida   → disponible -= cantidad
+    merma    → disponible -= cantidad
+    ajuste   → disponible  = cantidad
+```
+
+### 4.5 Efecto por tipo
+
+| Tipo | Stock del producto | Disponible del lote |
+|---|---|---|
+| `entrada` | `+ cantidad` | `+ cantidad` |
+| `salida` | `− cantidad` | `− cantidad` |
+| `merma` | `− cantidad` | `− cantidad` |
+| `ajuste` | `+ (cantidad − disponible)` | `= cantidad` |
+
+### 4.6 Transacción lógica
+
+1. Se calcula el nuevo stock y el nuevo disponible.
+2. Se actualiza `producto.stock`.
+3. Se inserta el movimiento con el motivo y el empleado de la sesión.
+4. Si falla el movimiento, se revierte `producto.stock` al valor anterior.
+
+La respuesta incluye `stock_anterior`, `stock_nuevo`, `disponible_lote_anterior` y `disponible_lote_nuevo`, que la interfaz muestra como confirmación.
+
+### 4.7 Historial
+
+`GET /api/movimientos` devuelve máximo 200 registros ordenados por fecha descendente, con *joins* a lote, producto y empleado. Es la fuente para auditar cualquier diferencia.
+
+---
+
+## 5. Proceso: registro de clientes
+
+### 5.1 Entrada
+
+`POST /api/clientes` con `{ nombre, documento, telefono, direccion }`.
+
+### 5.2 Validaciones
+
+| Regla | Respuesta |
+|---|---|
+| Nombre obligatorio y ≤ 100 caracteres | `400` |
+| Documento obligatorio y ≤ 20 caracteres | `400` |
+| Teléfono obligatorio y ≤ 20 caracteres | `400` |
+| Documento único | `409` |
+
+Las validaciones de longitud existen para no filtrar errores de PostgreSQL como `500`: el usuario recibe un `400` con el campo que debe corregir.
+
+### 5.3 Uso
+
+`GET /api/clientes` alimenta el selector de la página de pedidos. Al registrar un cliente desde `pedido.html`, este aparece en la lista y queda seleccionado.
+
+---
+
+## 6. Proceso: registro de pedido
+
+### 6.1 Objetivo
+Registrar un pedido con varias líneas, descontar inventario real y generar la factura, sin permitir vender lotes vencidos.
+
+### 6.2 Entrada
+
+`POST /api/pedidos` con:
+
+```json
+{
+  "id_cliente": 4,
+  "fecha_entrega": "2026-12-20",
+  "items": [
+    { "id_producto": 21, "cantidad": 2, "precio_unitario": 1000 }
+  ]
+}
+```
+
+Si `precio_unitario` se omite, se usa `producto.precio`.
+
+### 6.3 Validaciones
+
+| Regla | Respuesta |
+|---|---|
+| Cliente válido | `400` |
+| Fecha de entrega con formato `YYYY-MM-DD` | `400` |
+| Fecha de entrega no anterior a hoy | `400` |
+| Al menos una línea | `400` |
+| Producto válido por línea | `400` |
+| Producto no repetido | `400` |
+| Cantidad entera > 0 | `400` |
+| Precio ≥ 0 | `400` |
+| Cliente existente | `404` |
+| Producto existente | `404` |
+| Disponible en lotes vigentes suficiente | `400` |
+| Stock del producto suficiente | `400` |
+
+### 6.4 Algoritmo FIFO
+
+1. `disponibilidadVendible()` consulta solo lotes con `fecha_vencimiento >= hoy`, ordenados por vencimiento ascendente.
+2. Para cada producto se calcula su disponible sumando el saldo de esos lotes.
+3. Se valida contra la cantidad pedida.
+4. Se asignan unidades al lote que vence primero y se continúa con el siguiente hasta cubrir la línea.
+5. Cada asignación se convierte en un movimiento `salida` con motivo `Pedido #<id> · <cliente>`.
+
+Los lotes vencidos **no** se ofrecen, aunque tengan unidades.
+
+### 6.5 Transacción lógica
+
+1. Crear `pedido` en estado `pendiente` con cliente y empleado de la sesión.
+2. Insertar `detalle_pedido` (cantidad, precio unitario, pedido y producto).
+3. Insertar los movimientos `salida` por cada asignación FIFO.
+4. Descontar `producto.stock` por la cantidad total de cada línea.
+5. Calcular el total (`Σ cantidad × precio_unitario`, redondeado a 2 decimales) e insertar `factura`.
+
+**Compensación ante cualquier fallo:** se eliminan factura, detalle, movimientos y pedido, y se restauran los stocks originales. La respuesta de error es `500` con el mensaje de la causa.
+
+### 6.6 Respuesta exitosa
+
+`201` con el pedido, su cliente, detalles, factura y un `resumen` con unidades, total y lotes asignados. La interfaz usa ese resumen para confirmar cuántas unidades salieron y de qué lotes.
+
+### 6.7 Máquina de estados
+
+```
+pendiente ──> entregado
+          └─> cancelado
+```
+
+- Solo un pedido `pendiente` puede cambiar de estado.
+- `entregado`: solo cambia el estado; el inventario ya se descontó al crear.
+- `cancelado`: repone el inventario.
+- Un estado final no se reabre (`409`).
+
+### 6.8 Cancelación
+
+1. Se valida que el pedido exista y esté `pendiente`.
+2. Se buscan los movimientos `salida` cuyo motivo empiece por `Pedido #<id> · `.
+3. Se agrupan las cantidades por producto.
+4. Se insertan movimientos `entrada` con motivo `Cancelación del pedido #<id>` en los mismos lotes.
+5. Se suma el stock del producto.
+6. Se actualiza el pedido a `cancelado`.
+
+Si falla la inserción o la actualización de stock, se eliminan las entradas creadas y se restauran los stocks originales.
+
+> **Dependencia:** la cancelación se apoya en el prefijo del motivo. Cambiar el formato del motivo rompe la reposición; si se modifica, hay que actualizar ambos lugares.
+
+---
+
+## 7. Proceso: panel de inventario y alertas
+
+### 7.1 Objetivo
+Mostrar el estado real del inventario por lote, alertar vencimientos (RF-03) y evidenciar desfases entre `producto.stock` y los lotes.
+
+### 7.2 Fuentes de datos
+
+`public/inventario.html` carga en paralelo:
+
+- `GET /api/productos` → tabla de productos.
+- `GET /api/lotes` → lotes con `disponible` calculado y producto asociado.
+
+El cálculo de vencimientos se hace en el cliente; no hay endpoint adicional.
+
+### 7.3 Clasificación por vencimiento
+
+```
+dias = redondear((fecha_vencimiento 00:00 local − hoy 00:00 local) / 86400000)
+
+dias < 0        → Vencido
+0 ≤ dias ≤ 3    → Por vencer
+dias > 3        → Vigente
+```
+
+### 7.4 Indicadores
+
+| Indicador | Cálculo |
+|---|---|
+| Unidades en lotes vigentes | Suma de `disponible` de lotes no vencidos con unidades |
+| Lotes vigentes | Cantidad de lotes no vencidos con unidades |
+| Por vencer (≤ 3 días) | Cantidad de lotes vigentes que vencen en 0 a 3 días |
+
+### 7.5 Alertas
+
+- Si hay lotes por vencer: avisa cuántos y pide priorizar el despacho.
+- Si hay lotes vencidos con unidades: avisa cuántos y sugiere registrarlos como merma.
+- Si no hay ninguno: la alerta se oculta (no se muestra texto de maqueta).
+
+### 7.6 Aviso de desfase
+
+El panel compara, por producto:
+
+```
+producto.stock  vs.  Σ disponible de sus lotes
+```
+
+Si no coinciden, muestra un aviso con hasta tres productos y sus dos valores. No corrige nada automáticamente: solo evita vender sobre datos inconsistentes y obliga a revisar el conteo físico.
+
+### 7.7 Listado de lotes
+
+Se muestran los lotes con unidades disponibles, ordenados por fecha de vencimiento, con lote, producto, disponible, vencimiento e insignia de estado. En escritorio es una tabla; en móvil, tarjetas.
+
+---
+
+## 8. Proceso: registro de empleados
+
+### 8.1 Entrada
+
+`POST /api/empleados` con `{ nombres, apellidos, cedula, fecha_nacimiento, correo, clave, cargo | id_cargo }`.
+
+### 8.2 Validaciones
+
+| Regla | Respuesta |
+|---|---|
+| Campos obligatorios completos | `400` |
+| Contraseña ≥ 8 caracteres | `400` |
+| Cargo resoluble por id o nombre | `400` |
+| Correo o cédula únicos | `409` |
+
+### 8.3 Pasos
+
+1. Resolver el cargo: por `id_cargo`; si no, por nombre (`ilike`); si no existe, se crea.
+2. Cifrar la contraseña con `bcrypt` (10 rondas).
+3. Insertar el empleado con correo en minúsculas.
+4. Responder `201` sin devolver `password_hash`.
+
+---
+
+## 9. Matriz de endpoints
+
+| Método | Ruta | Sesión | Cuerpo | Éxito |
+|---|---|---|---|---|
+| GET | `/api/salud` | No | — | `200` estado |
+| POST | `/api/login` | No | `{correo, clave}` | `200 {usuario}` |
+| POST | `/api/logout` | No | — | `200` |
+| GET | `/api/me` | Sí | — | `200 {usuario}` |
+| GET | `/api/productos` | Sí | — | `200 []` |
+| POST | `/api/productos` | Sí | `{nombre, descripcion, precio, id_categoria, stock}` | `201` |
+| PATCH | `/api/productos/:id/stock` | Sí | `{cantidad, tipo}` | `200` (legado, sin movimiento) |
+| GET | `/api/lotes` | Sí | — | `200 []` con `disponible` |
+| POST | `/api/lotes` | Sí | `{numero_lote, id_producto, cantidad, fechas, observaciones}` | `201` |
+| GET | `/api/movimientos` | Sí | — | `200` (máx. 200) |
+| POST | `/api/movimientos` | Sí | `{id_lote, tipo, cantidad, motivo}` | `201` |
+| GET | `/api/clientes` | Sí | — | `200 []` |
+| POST | `/api/clientes` | Sí | `{nombre, documento, telefono, direccion}` | `201` |
+| GET | `/api/pedidos` | Sí | — | `200` (máx. 200) |
+| POST | `/api/pedidos` | Sí | `{id_cliente, fecha_entrega, items[]}` | `201` |
+| PATCH | `/api/pedidos/:id/estado` | Sí | `{estado}` | `200` |
+| POST | `/api/empleados` | Sí | `{nombres, apellidos, cedula, fecha_nacimiento, correo, clave, cargo}` | `201` |
+
+---
+
+## 10. Datos actuales y deuda técnica
+
+### 10.1 Estado observado (2026-12-11)
+
+| Dato | Valor |
+|---|---|
+| Producto `Hamburguesa Artesanal` (id 21) | `stock: 47` |
+| Lote `L-20261204-428` | `disponible: 0` (10 entrada − 5 salida − 2 merma − 3 pedido #3) |
+| Pedidos | Pedido #3 `entregado` (total 0) |
+
+### 10.2 Desfase pendiente
+
+`producto.stock = 47` no coincide con la suma de lotes (`0`). El panel lo muestra como advertencia. La corrección requiere:
+
+1. Definir el conteo físico real.
+2. Aplicar una corrección única y auditada.
+3. Desde ese momento, usar solo `POST /api/movimientos` para mover inventario.
+
+Un `ajuste` aislado no corrige el desfase: también mueve el stock por la diferencia.
+
+### 10.3 Pendientes
+
+| Tema | Detalle |
+|---|---|
+| Reconciliación | Falta el conteo físico real |
+| Pruebas automatizadas | No hay Jest + Supertest |
+| Categoría en tabla | Se muestra `id_categoria`, no el nombre |
+| Duración de sesión | Código 8 h vs documento 15 min |
+| Intentos de login | No hay límite ni bloqueo |
+| Endpoint legado | `PATCH /api/productos/:id/stock` no genera movimiento |
+| CSRF | No hay token anti-CSRF (cookie `sameSite=lax`) |
+
+---
+
+## 11. Verificación rápida
+
+Con el servidor detenido, desde la raíz del proyecto:
+
+```bash
+npm install
+npm start
+
+# Salud (público)
+curl http://localhost:3000/api/salud
+
+# Sin sesión → 401 / redirección
+curl http://localhost:3000/api/productos
+curl -i http://localhost:3000/inventario.html
+
+# Login y cookie
+curl -c cookies.txt -X POST http://localhost:3000/api/login \
+  -H "Content-Type: application/json" \
+  -d "{\"correo\":\"admin@controlpan.com\",\"clave\":\"Admin1234\"}"
+
+# Procesos
+curl -b cookies.txt http://localhost:3000/api/lotes
+curl -b cookies.txt http://localhost:3000/api/movimientos
+curl -b cookies.txt http://localhost:3000/api/pedidos
+```
+
+> Las credenciales semilla (`admin@controlpan.com` / `Admin1234`) son solo para desarrollo y deben cambiarse en producción.
+
+---
+
+## 12. Relación con el historial de cambios
+
+Cada proceso descrito aquí corresponde a una versión del `CHANGELOG.md`:
+
+| Proceso | Versión |
+|---|---|
+| Configuración, `.env` y `.gitignore` | v0.1.1 |
+| API de productos | v0.1.2 |
+| Lotes | v0.1.4 |
+| Autenticación y sesión | v0.1.5 |
+| Movimientos | v0.1.7 |
+| Clientes, pedidos, factura y FIFO | v0.1.8 |
+| Panel, alertas de vencimiento y desfase | v0.1.9 |
+| Esta documentación | v0.1.10 |

@@ -15,9 +15,24 @@
 
 <p class="crumb">Inicio</p>
 <h1>Panel de inventario</h1>
-<p class="lead">Existencias de pan por lote al 20/10/2026.</p>
-<div class="alert" role="status"><b class="ic" aria-hidden="true">!</b><p><strong>2 lotes vencen en menos de 3 días.</strong> Priorice su despacho.</p></div>
+<p class="lead" id="lead">Existencias de pan por lote.</p>
+
+<div class="alert" id="alerta-venc" role="status" hidden></div>
 <div class="grid k3" id="kpis"></div>
+<div class="alert" id="alerta-desfase" role="status" hidden></div>
+
+<section aria-labelledby="ll">
+<h2 id="ll">Lotes en existencia</h2>
+<p class="hint">Lotes con unidades disponibles, ordenados por fecha de vencimiento.</p>
+<table>
+<caption style="position:absolute;left:-999px">Lotes en existencia</caption>
+<thead><tr><th scope="col">Lote</th><th scope="col">Producto</th><th scope="col">Disponible</th><th scope="col">Vence</th><th scope="col">Estado</th></tr></thead>
+<tbody id="cuerpo-lotes"></tbody>
+</table>
+<ul class="lots" id="lotes-movil"></ul>
+<div id="vacio-lotes" class="alert" role="status" hidden><b class="ic" aria-hidden="true">!</b><p><strong>No hay unidades en lotes.</strong> Registre un lote de producción para cargar inventario.</p></div>
+</section>
+
 <section aria-labelledby="l">
 <h2 id="l">Productos en existencia</h2>
 <form class="filters" role="search" onsubmit="return false">
@@ -38,22 +53,171 @@
   var vacio = document.getElementById('vaciodatos');
   var filtroQ = document.getElementById('q');
   var filtroProd = document.getElementById('prod');
+  var cuerpoLotes = document.getElementById('cuerpo-lotes');
+  var lotesMovil = document.getElementById('lotes-movil');
+  var vacioLotes = document.getElementById('vacio-lotes');
+  var alerta = document.getElementById('alerta-venc');
+  var desfase = document.getElementById('alerta-desfase');
+  var lead = document.getElementById('lead');
+
+  // Guarda los datos para filtrar sin volver a pedir al servidor
+  window.__productos = [];
+
+  function pad(n){ return n < 10 ? '0' + n : '' + n; }
+
+  function hoy(){
+    var d = new Date();
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  }
+
+  function fecha(iso){
+    if(!iso) return '—';
+    var p = String(iso).slice(0, 10).split('-');
+    if(p.length !== 3) return String(iso);
+    return p[2] + '/' + p[1] + '/' + p[0];
+  }
+
+  // Diferencia en días entre la fecha del lote y hoy (negativa si ya venció).
+  function dias(iso){
+    if(!iso) return NaN;
+    var p = String(iso).slice(0, 10).split('-');
+    if(p.length !== 3) return NaN;
+    var vence = new Date(+p[0], +p[1] - 1, +p[2]);
+    var ahora = new Date();
+    var base = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate());
+    return Math.round((vence - base) / 86400000);
+  }
+
+  function plural(n, singular, pluralTxt){ return n + ' ' + (n === 1 ? singular : pluralTxt); }
+
+  function disponible(l){
+    var d = l.disponible != null ? l.disponible : l.cantidad;
+    return Number(d) || 0;
+  }
+
+  function conUnidades(l){ return disponible(l) > 0; }
+
+  function estado(l){
+    var n = dias(l.fecha_vencimiento);
+    if(isNaN(n)) return { txt: 'Sin fecha', cls: 'badge' };
+    if(n < 0) return { txt: 'Vencido', cls: 'badge bad' };
+    if(n <= 3) return { txt: 'Por vencer', cls: 'badge warn' };
+    return { txt: 'Vigente', cls: 'badge ok' };
+  }
+
+  function tarjeta(label, valor, unidad){
+    var card = document.createElement('section');
+    card.className = 'card';
+    var l = document.createElement('p');
+    l.className = 'kpi-l';
+    l.textContent = label;
+    var v = document.createElement('p');
+    v.className = 'kpi';
+    v.textContent = String(valor);
+    var u = document.createElement('p');
+    u.className = 'kpi-l';
+    u.textContent = unidad;
+    card.appendChild(l);
+    card.appendChild(v);
+    card.appendChild(u);
+    return card;
+  }
+
+  function renderKpis(lotes){
+    var vigentes = lotes.filter(function(l){ return conUnidades(l) && dias(l.fecha_vencimiento) >= 0; });
+    var porVencer = vigentes.filter(function(l){ return dias(l.fecha_vencimiento) <= 3; });
+    var unidades = vigentes.reduce(function(s, l){ return s + disponible(l); }, 0);
+
+    kpis.innerHTML = '';
+    kpis.appendChild(tarjeta('Unidades en lotes vigentes', unidades, 'und'));
+    kpis.appendChild(tarjeta('Lotes vigentes', vigentes.length, vigentes.length === 1 ? 'lote' : 'lotes'));
+    kpis.appendChild(tarjeta('Por vencer (≤ 3 días)', porVencer.length, porVencer.length === 1 ? 'lote' : 'lotes'));
+  }
+
+  function renderAlerta(lotes){
+    var vencidos = lotes.filter(function(l){ return conUnidades(l) && dias(l.fecha_vencimiento) < 0; });
+    var proximos = lotes.filter(function(l){
+      var n = dias(l.fecha_vencimiento);
+      return conUnidades(l) && !isNaN(n) && n >= 0 && n <= 3;
+    });
+
+    var partes = [];
+    if(proximos.length){
+      partes.push('<strong>' + plural(proximos.length, 'lote vence', 'lotes vencen') + ' en 3 días o menos.</strong> Priorice su despacho.');
+    }
+    if(vencidos.length){
+      partes.push('<strong>' + plural(vencidos.length, 'lote vencido tiene', 'lotes vencidos tienen') + ' unidades.</strong> Regístrelos como merma.');
+    }
+
+    if(!partes.length){
+      alerta.hidden = true;
+      alerta.innerHTML = '';
+      return;
+    }
+    alerta.innerHTML = '<b class="ic" aria-hidden="true">!</b><p>' + partes.join(' ') + '</p>';
+    alerta.hidden = false;
+  }
+
+  // Avisa cuando producto.stock no coincide con la suma de sus lotes.
+  function renderDesfase(productos, lotes){
+    var mapa = {};
+    lotes.forEach(function(l){ mapa[l.id_producto] = (mapa[l.id_producto] || 0) + disponible(l); });
+    var malos = productos.filter(function(p){ return Number(p.stock || 0) !== (mapa[p.id_producto] || 0); });
+
+    if(!malos.length){
+      desfase.hidden = true;
+      desfase.innerHTML = '';
+      return;
+    }
+
+    var detalle = malos.slice(0, 3).map(function(p){
+      return p.nombre + ' (stock ' + Number(p.stock || 0) + ', lotes ' + (mapa[p.id_producto] || 0) + ')';
+    }).join('; ');
+
+    desfase.innerHTML = '<b class="ic" aria-hidden="true">!</b><p><strong>El stock no coincide con los lotes:</strong> ' + detalle + '. Verifique el conteo físico antes de vender.</p>';
+    desfase.hidden = false;
+  }
+
+  function renderLotes(lotes){
+    var con = lotes.filter(conUnidades).sort(function(a, b){
+      return String(a.fecha_vencimiento || '').localeCompare(String(b.fecha_vencimiento || ''));
+    });
+
+    cuerpoLotes.innerHTML = '';
+    lotesMovil.innerHTML = '';
+
+    con.forEach(function(l){
+      var e = estado(l);
+      var prod = l.producto ? l.producto.nombre : 'Producto';
+      var und = disponible(l);
+      var vence = fecha(l.fecha_vencimiento);
+
+      var tr = document.createElement('tr');
+      tr.innerHTML = '<td>' + l.numero_lote + '</td><td>' + prod + '</td><td>' + und + ' und</td><td>' + vence + '</td><td><span class="' + e.cls + '">' + e.txt + '</span></td>';
+      cuerpoLotes.appendChild(tr);
+
+      var li = document.createElement('li');
+      li.innerHTML = '<div class="r"><b>' + l.numero_lote + '</b><span class="' + e.cls + '">' + e.txt + '</span></div>' +
+        '<p class="kpi-l">' + prod + '</p><p class="kpi">' + und + ' und</p>' +
+        '<p class="hint">Vence: ' + vence + '</p>';
+      lotesMovil.appendChild(li);
+    });
+
+    vacioLotes.hidden = con.length > 0;
+  }
+
+  function renderLead(lotes){
+    var total = lotes.reduce(function(s, l){
+      return dias(l.fecha_vencimiento) >= 0 ? s + disponible(l) : s;
+    }, 0);
+    lead.textContent = 'Existencias de pan por lote al ' + fecha(hoy()) + '. Unidades en lotes vigentes: ' + total + '.';
+  }
 
   function render(data) {
-    if (!kpis || !cuerpo) return;
-    kpis.innerHTML = '';
+    if (!cuerpo) return;
     cuerpo.innerHTML = '';
-    var total = 0;
-    var porVencer = 0; // placeholder, sin tabla de lotes se deja en 0
     data.forEach(function(p) {
       var stock = Number(p.stock || 0);
-      total += stock;
-      // KPI card
-      var card = document.createElement('section');
-      card.className = 'card';
-      card.setAttribute('aria-label', p.nombre);
-      card.innerHTML = '<p class="kpi-l">' + (p.nombre || 'Producto') + '</p><p class="kpi">' + stock + '</p><p class="kpi-l">unidades disponibles</p>';
-      kpis.appendChild(card);
       // Fila de tabla
       var tr = document.createElement('tr');
       tr.innerHTML = '<td>' + (p.nombre || 'Producto') + '</td><td>' + stock + ' und</td><td>' + (p.precio != null ? p.precio : '-') + '</td><td>' + (p.id_categoria != null ? p.id_categoria : '-') + '</td>';
@@ -65,22 +229,25 @@
       selProd.appendChild(opt);
     });
     if (vacio) vacio.hidden = data.length > 0;
-    // total en el lead si existe
-    var lead = document.querySelector('.lead');
-    if (lead) lead.textContent = 'Existencias de pan. Total unidades: ' + total + '.';
   }
 
-  // Guarda los datos para filtrar sin volver a pedir al servidor
-  window.__productos = [];
-
   function cargar() {
-    window.api('/productos').then(function(data) {
-      window.__productos = data || [];
-      render(window.__productos);
-      aplicarFiltros(window.__productos);
+    Promise.all([window.api('/productos'), window.api('/lotes')]).then(function(res) {
+      var productos = res[0] || [];
+      var lotes = res[1] || [];
+
+      window.__productos = productos;
+      render(productos);
+      aplicarFiltros(productos);
+      renderLotes(lotes);
+      renderKpis(lotes);
+      renderAlerta(lotes);
+      renderDesfase(productos, lotes);
+      renderLead(lotes);
     }).catch(function(err) {
       console.error('No se pudo cargar el inventario:', err);
-      if (vacio) { vacio.hidden = false; vacio.querySelector('p').innerHTML = '<strong>Error al cargar:</strong> ' + err.message; }
+      if (vacio) { vacio.hidden = false; vacio.querySelector('p').innerHTML = '<strong>Error al cargar:</strong> ' + (err.message || err); }
+      if (vacioLotes) vacioLotes.hidden = true;
     });
   }
 

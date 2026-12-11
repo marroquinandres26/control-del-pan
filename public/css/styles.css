@@ -58,9 +58,14 @@ input::placeholder{color:var(--cafe);opacity:.7}
 .radio:has(input:checked) input{accent-color:var(--crema)}
 .badge{display:inline-block;padding:.1rem .6rem;border-radius:999px;font-size:var(--fs-sm);font-weight:700;border:2px solid var(--cafe)}
 .badge.warn{background:var(--ladrillo);border-color:var(--ladrillo);color:var(--crema)}
+.badge.ok{background:#166534;border-color:#166534;color:var(--crema)}
+.badge.bad{background:var(--cafe);border-color:var(--cafe);color:var(--crema)}
 .lots{list-style:none;margin:0;padding:0;display:grid;gap:.75rem}
 .lots li{border:2px solid var(--cafe);border-radius:var(--r);padding:.75rem 1rem}
 .lots .r{display:flex;justify-content:space-between;gap:.5rem}
+.acciones-pedido{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.5rem}
+.acciones-pedido .btn{min-height:36px;padding:0 .75rem;font-size:var(--fs-sm)}
+td .acciones-pedido{margin-top:0}
 table{display:none;width:100%;border-collapse:collapse}
 th,td{text-align:left;padding:.75rem;border-bottom:1px solid var(--cafe)}
 th{background:var(--cafe);color:var(--crema)}
@@ -70,6 +75,13 @@ th{background:var(--cafe);color:var(--crema)}
 .center{text-align:center}
 .link-row{margin-top:1rem;text-align:center}
 .line{display:grid;gap:.75rem;grid-template-columns:1fr 110px}
+.lineas{border:0;padding:0;margin:0 0 1rem}
+.lineas legend{font-weight:700;margin-bottom:.5rem;padding:0}
+.linea{border:2px solid var(--cafe);border-radius:var(--r);padding:.75rem;margin-bottom:.75rem}
+.linea .field{margin-bottom:.75rem}
+.linea .linea-sub{display:flex;justify-content:space-between;align-items:baseline;font-weight:700;margin-bottom:.75rem}
+.linea .linea-sub span{font-weight:600}
+.linea .lp-quitar{width:100%}
 /* Tablet >=768 */
 @media (min-width:768px){
  :root{--fs-h1:1.875rem}
@@ -80,6 +92,11 @@ th{background:var(--cafe);color:var(--crema)}
  .form2{display:grid;grid-template-columns:1fr 1fr;gap:0 1.25rem}
  .form2 .full{grid-column:1/-1}
  .radios{grid-template-columns:repeat(4,1fr)}
+ .linea{display:grid;grid-template-columns:2fr 90px 120px 110px auto;gap:.75rem;align-items:end}
+ .linea .field{margin-bottom:0}
+ .linea .linea-sub{display:block;margin:0}
+ .linea .linea-sub span{display:block;font-size:var(--fs-sm)}
+ .linea .lp-quitar{width:auto}
 }
 /* Escritorio >=1024 : menú horizontal, tabla */
 @media (min-width:1024px){

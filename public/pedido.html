@@ -15,22 +15,697 @@
 
 <p class="crumb">Pedidos › Registrar pedido</p>
 <h1>Registrar pedido de cliente</h1>
-<p class="lead">Solo se ofrecen lotes vigentes con existencias.</p>
+<p class="lead">El pedido descuenta inventario de los lotes vigentes (primero vence, primero sale) y genera su factura. Solo se ofrecen lotes con existencias.</p>
+
 <div id="summary" class="alert" role="alert" hidden><b class="ic" aria-hidden="true">!</b><p><strong>El pedido no se guardó.</strong> Corrija los campos marcados.</p></div>
-<div id="ok" class="alert" role="status" tabindex="-1" hidden><b class="ic" aria-hidden="true">✓</b><p><strong>Pedido registrado.</strong> Se descontó del inventario.</p></div>
+<div id="ok" class="alert" role="status" tabindex="-1" hidden><b class="ic" aria-hidden="true">✓</b><p><strong>Pedido registrado.</strong></p></div>
+<div id="sin-productos" class="alert" role="status" hidden><b class="ic" aria-hidden="true">!</b><p><strong>No hay lotes vigentes con existencias.</strong> Registra un lote en "Registrar lote" antes de tomar pedidos.</p></div>
+
 <div class="two">
-<form class="card" data-validate novalidate>
- <div class="field" data-rules="req" data-msg-req="Seleccione el cliente."><label for="cli">Cliente (restaurante) *</label><select id="cli"><option value="">Seleccione…</option><option>Hamburguesería El Sótano</option><option>Burger Central</option><option>La Parrilla 54</option></select><p class="msg" role="alert"></p></div>
- <div class="field" data-rules="req" data-msg-req="Indique la fecha de entrega."><label for="fe">Fecha de entrega *</label><input id="fe" type="date"><p class="msg" role="alert"></p></div>
- <div class="line">
-  <div class="field" data-rules="req" data-msg-req="Seleccione el producto."><label for="pp">Producto *</label><select id="pp"><option value="">Seleccione…</option><option>Pan brioche</option><option>Pan con ajonjolí negro</option></select><p class="hint">Disponible: 505 und</p><p class="msg" role="alert"></p></div>
-  <div class="field" data-rules="req,pos" data-msg-req="Escriba la cantidad." data-msg-pos="Debe ser mayor que 0."><label for="cp">Cant. *</label><input id="cp" inputmode="numeric"><p class="msg" role="alert"></p></div>
- </div>
- <div class="actions"><a class="btn sec" href="inventario.html">Cancelar</a><button class="btn pri" type="submit">Confirmar pedido</button></div>
-</form>
-<aside class="card" aria-labelledby="rs"><h2 id="rs">Resumen</h2><div class="sum"><div><span>Cliente</span><strong>—</strong></div><div><span>Entrega</span><strong>—</strong></div><div><span>Unidades</span><strong>0</strong></div></div></aside>
+ <form class="card" id="form-pedido" novalidate>
+  <div class="field" data-field="cliente">
+   <label for="cli">Cliente (restaurante) *</label>
+   <select id="cli"><option value="">Cargando…</option></select>
+   <p class="hint">¿Cliente nuevo? Regístralo en el recuadro de la derecha.</p>
+   <p class="msg" role="alert"></p>
+  </div>
+
+  <div class="field" data-field="fecha">
+   <label for="fe">Fecha de entrega *</label>
+   <input id="fe" type="date">
+   <p class="msg" role="alert"></p>
+  </div>
+
+  <fieldset class="lineas">
+   <legend>Productos del pedido *</legend>
+   <div id="lineas"></div>
+   <button type="button" class="btn sec" id="agregar">Agregar producto</button>
+  </fieldset>
+
+  <div class="actions">
+   <a class="btn sec" href="inventario.html">Cancelar</a>
+   <button class="btn pri" type="submit">Confirmar pedido</button>
+  </div>
+ </form>
+
+ <aside>
+  <div class="card resumen" aria-labelledby="rs">
+   <h2 id="rs">Resumen del pedido</h2>
+   <p class="hint">Se actualiza mientras llenas el formulario.</p>
+   <div class="sum" aria-live="polite">
+    <div><span>Cliente</span><strong id="sum-cli">—</strong></div>
+    <div><span>Entrega</span><strong id="sum-fe">—</strong></div>
+    <div><span>Productos</span><strong id="sum-lin">0</strong></div>
+    <div><span>Unidades</span><strong id="sum-und">0</strong></div>
+    <div><span>Total</span><strong id="sum-total">$0</strong></div>
+   </div>
+   <p class="hint" id="sum-detalle">Aún no has agregado productos.</p>
+  </div>
+
+  <form class="card" id="form-cliente" novalidate>
+   <h2>Registrar cliente</h2>
+   <div id="ok-cliente" class="alert" role="status" hidden><b class="ic" aria-hidden="true">✓</b><p><strong>Cliente registrado.</strong> Ya aparece en la lista.</p></div>
+   <div id="error-cliente" class="alert" role="alert" hidden><b class="ic" aria-hidden="true">!</b><p><strong>No se guardó el cliente.</strong></p></div>
+   <div class="field" data-field="nombre"><label for="cn">Nombre o razón social *</label><input id="cn" autocomplete="organization" maxlength="100"><p class="msg" role="alert"></p></div>
+   <div class="field" data-field="documento"><label for="cd">Documento / NIT *</label><input id="cd" inputmode="numeric" maxlength="20"><p class="msg" role="alert"></p></div>
+   <div class="field" data-field="telefono"><label for="ct">Teléfono *</label><input id="ct" inputmode="tel" maxlength="20"><p class="msg" role="alert"></p></div>
+   <div class="field" data-field="direccion"><label for="cdir">Dirección</label><input id="cdir" autocomplete="street-address"><p class="msg" role="alert"></p></div>
+   <div class="actions"><button class="btn sec" type="submit">Guardar cliente</button></div>
+  </form>
+ </aside>
 </div>
+
+<section aria-labelledby="hist" style="margin-top:2rem">
+ <h2 id="hist">Últimos pedidos</h2>
+ <p class="lead">Pedidos registrados con su estado, unidades y total facturado.</p>
+ <div id="sin-pedidos" class="alert" role="status" hidden><b class="ic" aria-hidden="true">!</b><p><strong>Sin pedidos registrados.</strong> Registra el primero con el formulario de arriba.</p></div>
+ <table><caption class="sr" style="position:absolute;left:-999px">Historial de pedidos</caption>
+  <thead><tr><th scope="col">Fecha</th><th scope="col">Cliente</th><th scope="col">Entrega</th><th scope="col">Estado</th><th scope="col">Unidades</th><th scope="col">Total</th><th scope="col">Acciones</th></tr></thead>
+  <tbody id="cuerpo-pedidos"></tbody>
+ </table>
+ <ul class="lots" id="lista-pedidos"></ul>
+</section>
 </main>
 <script src="js/app.js"></script>
+<script>
+(function(){
+  var clientes = [];
+  var productos = [];
+  var lotes = [];
+  var productoPorId = {};
+  var dispProducto = {};
+
+  var cli = document.getElementById('cli');
+  var fe = document.getElementById('fe');
+  var lineasEl = document.getElementById('lineas');
+
+  function esc(s){
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){
+      return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+    });
+  }
+
+  function hoyISO(){
+    var d = new Date();
+    var local = new Date(d.getTime() - d.getTimezoneOffset() * 60000);
+    return local.toISOString().slice(0, 10);
+  }
+
+  function fmtMoney(n){
+    n = Number(n || 0);
+    return '$' + n.toLocaleString('es-CO', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  }
+
+  function fmtFecha(s){
+    if(!s) return '—';
+    var d = new Date(s);
+    if(isNaN(d.getTime())) return String(s);
+    return d.toLocaleString('es-CO', { dateStyle: 'short', timeStyle: 'short' });
+  }
+
+  function fmtEntrega(s){
+    if(!s) return '—';
+    var d = new Date(String(s) + 'T00:00:00');
+    if(isNaN(d.getTime())) return String(s);
+    return d.toLocaleDateString('es-CO');
+  }
+
+  function estadoInfo(e){
+    if(e === 'entregado') return { texto: 'Entregado', clase: 'badge ok' };
+    if(e === 'cancelado') return { texto: 'Cancelado', clase: 'badge warn' };
+    return { texto: 'Pendiente', clase: 'badge' };
+  }
+
+  function setErr(field, on, txt){
+    if(!field) return;
+    field.classList.toggle('err', on);
+    var i = field.querySelector('input,select,textarea');
+    if(i) i.setAttribute('aria-invalid', on ? 'true' : 'false');
+    var m = field.querySelector('.msg');
+    if(m && txt != null) m.textContent = txt;
+  }
+
+  function mostrarError(msg, titulo){
+    var sum = document.getElementById('summary');
+    if(sum){
+      sum.hidden = false;
+      var p = sum.querySelector('p');
+      if(p) p.innerHTML = '<strong>' + esc(titulo || 'El pedido no se guardó.') + '</strong> ' + esc(msg || '');
+    }
+    var ok = document.getElementById('ok');
+    if(ok) ok.hidden = true;
+  }
+
+  function mostrarOk(html){
+    var ok = document.getElementById('ok');
+    if(ok){
+      ok.innerHTML = '<b class="ic" aria-hidden="true">✓</b><p>' + html + '</p>';
+      ok.hidden = false;
+      ok.focus();
+    }
+    var sum = document.getElementById('summary');
+    if(sum) sum.hidden = true;
+  }
+
+  function calcularDisponibilidad(lista){
+    var hoy = hoyISO();
+    var map = {};
+    (lista || []).forEach(function(l){
+      var fv = String(l.fecha_vencimiento || '');
+      if(fv && fv < hoy) return; // lote vencido: no se ofrece
+      var disp = Number(l.disponible != null ? l.disponible : l.cantidad || 0);
+      if(!(disp > 0)) return;
+      var id = l.id_producto;
+      if(!map[id]) map[id] = { disponible: 0, lotes: [] };
+      map[id].disponible += disp;
+      map[id].lotes.push({ id_lote: l.id_lote, numero_lote: l.numero_lote, fecha_vencimiento: fv, disponible: disp });
+    });
+    Object.keys(map).forEach(function(k){
+      map[k].lotes.sort(function(a,b){
+        if(a.fecha_vencimiento < b.fecha_vencimiento) return -1;
+        if(a.fecha_vencimiento > b.fecha_vencimiento) return 1;
+        return 0;
+      });
+    });
+    return map;
+  }
+
+  function renderClientes(){
+    var prev = cli.value;
+    cli.innerHTML = '';
+    var o0 = document.createElement('option');
+    o0.value = '';
+    o0.textContent = clientes.length ? 'Seleccione…' : 'No hay clientes registrados';
+    cli.appendChild(o0);
+    clientes.forEach(function(c){
+      var o = document.createElement('option');
+      o.value = c.id_cliente;
+      o.textContent = c.nombre + ' · ' + c.documento;
+      cli.appendChild(o);
+    });
+    if(prev && cli.querySelector('option[value="' + prev + '"]')) cli.value = prev;
+  }
+
+  function renderProductosSelect(sel, seleccionado){
+    var prev = seleccionado != null ? String(seleccionado) : sel.value;
+    sel.innerHTML = '';
+    var o0 = document.createElement('option');
+    o0.value = '';
+    o0.textContent = 'Seleccione…';
+    sel.appendChild(o0);
+    productos.forEach(function(p){
+      var info = dispProducto[p.id_producto] || { disponible: 0 };
+      var disp = Number(info.disponible || 0);
+      var o = document.createElement('option');
+      o.value = p.id_producto;
+      o.textContent = p.nombre + ' · ' + disp + ' und disp.';
+      if(disp <= 0) o.disabled = true;
+      sel.appendChild(o);
+    });
+    if(prev){
+      var opt = sel.querySelector('option[value="' + prev + '"]');
+      sel.value = (opt && !opt.disabled) ? prev : '';
+    }
+  }
+
+  function actualizarLinea(linea){
+    var sel = linea.querySelector('.lp-prod');
+    var cant = linea.querySelector('.lp-cant');
+    var precio = linea.querySelector('.lp-precio');
+    var hint = linea.querySelector('.lp-disp');
+    var sub = linea.querySelector('.lp-sub');
+    var p = productoPorId[sel.value];
+
+    if(!p){
+      hint.textContent = 'Seleccione un producto para ver su disponibilidad.';
+      cant.removeAttribute('max');
+    } else {
+      var info = dispProducto[p.id_producto] || { disponible: 0 };
+      var disp = Number(info.disponible || 0);
+      var stock = Number(p.stock || 0);
+      hint.textContent = 'Disponible en lotes vigentes: ' + disp + ' und · stock total: ' + stock + ' und.';
+      cant.max = String(disp);
+    }
+
+    var c = Number(cant.value);
+    var pr = Number(precio.value);
+    var subTotal = (isFinite(c) && isFinite(pr)) ? c * pr : 0;
+    sub.textContent = fmtMoney(subTotal);
+  }
+
+  function actualizarResumen(){
+    var opt = cli.options[cli.selectedIndex];
+    document.getElementById('sum-cli').textContent = (cli.value && opt) ? opt.textContent : '—';
+    document.getElementById('sum-fe').textContent = fe.value ? fmtEntrega(fe.value) : '—';
+
+    var lineas = document.querySelectorAll('#lineas [data-linea]');
+    var und = 0, total = 0, partes = [], conProducto = 0;
+    lineas.forEach(function(l){
+      var sel = l.querySelector('.lp-prod');
+      var c = Number(l.querySelector('.lp-cant').value);
+      var p = Number(l.querySelector('.lp-precio').value);
+      if(sel.value) conProducto++;
+      if(sel.value && isFinite(c) && c > 0) und += c;
+      if(sel.value && isFinite(c) && isFinite(p) && c > 0 && p >= 0) total += c * p;
+      if(sel.value && isFinite(c) && c > 0){
+        var prod = productoPorId[sel.value];
+        partes.push((prod ? prod.nombre : 'Producto') + ' ×' + c);
+      }
+    });
+
+    document.getElementById('sum-lin').textContent = conProducto;
+    document.getElementById('sum-und').textContent = und;
+    document.getElementById('sum-total').textContent = fmtMoney(total);
+    document.getElementById('sum-detalle').textContent = partes.length
+      ? partes.join(' · ')
+      : 'Aún no has agregado productos.';
+  }
+
+  function crearLinea(){
+    var linea = document.createElement('div');
+    linea.className = 'linea';
+    linea.setAttribute('data-linea', '');
+
+    var fProd = document.createElement('div');
+    fProd.className = 'field';
+    fProd.setAttribute('data-field', 'producto');
+    var lblProd = document.createElement('span');
+    lblProd.className = 'lbl';
+    lblProd.textContent = 'Producto *';
+    fProd.appendChild(lblProd);
+    var sel = document.createElement('select');
+    sel.className = 'lp-prod';
+    sel.setAttribute('aria-label', 'Producto');
+    fProd.appendChild(sel);
+    var hint = document.createElement('p');
+    hint.className = 'hint lp-disp';
+    fProd.appendChild(hint);
+    var msgProd = document.createElement('p');
+    msgProd.className = 'msg';
+    msgProd.setAttribute('role', 'alert');
+    fProd.appendChild(msgProd);
+
+    var fCant = document.createElement('div');
+    fCant.className = 'field';
+    fCant.setAttribute('data-field', 'cantidad');
+    var lblCant = document.createElement('span');
+    lblCant.className = 'lbl';
+    lblCant.textContent = 'Cantidad *';
+    fCant.appendChild(lblCant);
+    var cant = document.createElement('input');
+    cant.className = 'lp-cant';
+    cant.type = 'number';
+    cant.min = '1';
+    cant.step = '1';
+    cant.setAttribute('inputmode', 'numeric');
+    cant.setAttribute('aria-label', 'Cantidad');
+    cant.placeholder = '0';
+    fCant.appendChild(cant);
+    var msgCant = document.createElement('p');
+    msgCant.className = 'msg';
+    msgCant.setAttribute('role', 'alert');
+    fCant.appendChild(msgCant);
+
+    var fPre = document.createElement('div');
+    fPre.className = 'field';
+    fPre.setAttribute('data-field', 'precio');
+    var lblPre = document.createElement('span');
+    lblPre.className = 'lbl';
+    lblPre.textContent = 'Precio unitario';
+    fPre.appendChild(lblPre);
+    var precio = document.createElement('input');
+    precio.className = 'lp-precio';
+    precio.type = 'number';
+    precio.min = '0';
+    precio.step = '0.01';
+    precio.setAttribute('inputmode', 'decimal');
+    precio.setAttribute('aria-label', 'Precio unitario');
+    precio.placeholder = '0';
+    fPre.appendChild(precio);
+    var msgPre = document.createElement('p');
+    msgPre.className = 'msg';
+    msgPre.setAttribute('role', 'alert');
+    fPre.appendChild(msgPre);
+
+    var sub = document.createElement('div');
+    sub.className = 'linea-sub';
+    sub.innerHTML = '<span>Subtotal</span><strong class="lp-sub">$0</strong>';
+
+    var quitar = document.createElement('button');
+    quitar.type = 'button';
+    quitar.className = 'btn sec lp-quitar';
+    quitar.textContent = 'Quitar';
+    quitar.setAttribute('aria-label', 'Quitar este producto del pedido');
+
+    linea.appendChild(fProd);
+    linea.appendChild(fCant);
+    linea.appendChild(fPre);
+    linea.appendChild(sub);
+    linea.appendChild(quitar);
+    lineasEl.appendChild(linea);
+
+    renderProductosSelect(sel, '');
+    actualizarLinea(linea);
+
+    sel.addEventListener('change', function(){
+      var prod = productoPorId[sel.value];
+      if(prod) precio.value = (prod.precio != null ? Number(prod.precio) : 0);
+      actualizarLinea(linea);
+      actualizarResumen();
+    });
+    cant.addEventListener('input', function(){ actualizarLinea(linea); actualizarResumen(); });
+    precio.addEventListener('input', function(){ actualizarLinea(linea); actualizarResumen(); });
+    quitar.addEventListener('click', function(){
+      linea.remove();
+      actualizarResumen();
+    });
+
+    return linea;
+  }
+
+  function actualizarAvisos(){
+    var hayProducto = productos.some(function(p){
+      var info = dispProducto[p.id_producto] || { disponible: 0 };
+      return Number(info.disponible || 0) > 0;
+    });
+    var aviso = document.getElementById('sin-productos');
+    if(aviso) aviso.hidden = hayProducto;
+  }
+
+  function cargarCatalogos(){
+    return Promise.all([window.api('/clientes'), window.api('/productos'), window.api('/lotes')])
+      .then(function(res){
+        clientes = res[0] || [];
+        productos = res[1] || [];
+        lotes = res[2] || [];
+        productoPorId = {};
+        productos.forEach(function(p){ productoPorId[p.id_producto] = p; });
+        dispProducto = calcularDisponibilidad(lotes);
+
+        renderClientes();
+        document.querySelectorAll('#lineas [data-linea]').forEach(function(l){
+          var sel = l.querySelector('.lp-prod');
+          renderProductosSelect(sel, sel.value);
+          actualizarLinea(l);
+        });
+        actualizarAvisos();
+        actualizarResumen();
+      })
+      .catch(function(err){
+        mostrarError(err.message || 'No se pudieron cargar los datos.');
+      });
+  }
+
+  function validar(){
+    var ok = true, first = null;
+
+    var fCli = document.querySelector('[data-field="cliente"]');
+    if(!cli.value){
+      setErr(fCli, true, 'Seleccione el cliente.');
+      ok = false; first = first || cli;
+    } else setErr(fCli, false, '');
+
+    var fFe = document.querySelector('[data-field="fecha"]');
+    if(!fe.value){
+      setErr(fFe, true, 'Indique la fecha de entrega.');
+      ok = false; first = first || fe;
+    } else if(fe.value < hoyISO()){
+      setErr(fFe, true, 'La fecha no puede ser anterior a hoy.');
+      ok = false; first = first || fe;
+    } else setErr(fFe, false, '');
+
+    var lineas = document.querySelectorAll('#lineas [data-linea]');
+    if(!lineas.length){
+      mostrarError('Agregue al menos un producto al pedido.', 'Revisa el pedido.');
+      ok = false;
+    }
+
+    var usados = {};
+    lineas.forEach(function(l){
+      var sel = l.querySelector('.lp-prod');
+      var cant = l.querySelector('.lp-cant');
+      var pre = l.querySelector('.lp-precio');
+      var fProd = l.querySelector('[data-field="producto"]');
+      var fCant = l.querySelector('[data-field="cantidad"]');
+      var fPre = l.querySelector('[data-field="precio"]');
+
+      if(!sel.value){
+        setErr(fProd, true, 'Seleccione el producto.');
+        ok = false; first = first || sel;
+      } else if(usados[sel.value]){
+        setErr(fProd, true, 'Este producto ya está en el pedido.');
+        ok = false; first = first || sel;
+      } else {
+        usados[sel.value] = true;
+        setErr(fProd, false, '');
+      }
+
+      if(cant.value.trim() === '' || !/^\d+$/.test(cant.value) || Number(cant.value) <= 0){
+        setErr(fCant, true, 'Cantidad entera mayor a 0.');
+        ok = false; first = first || cant;
+      } else {
+        var info = dispProducto[sel.value] || { disponible: 0 };
+        var disp = Number(info.disponible || 0);
+        if(Number(cant.value) > disp){
+          setErr(fCant, true, 'Solo hay ' + disp + ' und disponibles.');
+          ok = false; first = first || cant;
+        } else setErr(fCant, false, '');
+      }
+
+      if(pre.value.trim() === '' || !isFinite(Number(pre.value)) || Number(pre.value) < 0){
+        setErr(fPre, true, 'Precio válido (0 o más).');
+        ok = false; first = first || pre;
+      } else setErr(fPre, false, '');
+    });
+
+    return { ok: ok, first: first };
+  }
+
+  document.getElementById('form-pedido').addEventListener('submit', function(e){
+    e.preventDefault();
+    document.getElementById('summary').hidden = true;
+    document.getElementById('ok').hidden = true;
+
+    var res = validar();
+    if(!res.ok){
+      document.getElementById('summary').hidden = false;
+      if(res.first) res.first.focus();
+      return;
+    }
+
+    var items = [];
+    document.querySelectorAll('#lineas [data-linea]').forEach(function(l){
+      items.push({
+        id_producto: Number(l.querySelector('.lp-prod').value),
+        cantidad: Number(l.querySelector('.lp-cant').value),
+        precio_unitario: Number(l.querySelector('.lp-precio').value)
+      });
+    });
+
+    var body = {
+      id_cliente: Number(cli.value),
+      fecha_entrega: fe.value,
+      items: items
+    };
+
+    var form = this;
+    var btn = form.querySelector('button[type="submit"]');
+    if(btn){ btn.disabled = true; btn.textContent = 'Guardando…'; }
+
+    window.api('/pedidos', { method: 'POST', body: body })
+      .then(function(resp){
+        var r = resp.resumen || {};
+        var lotesTxt = (r.asignaciones || []).map(function(a){
+          return a.producto + ' (' + (a.lotes || []).map(function(l){
+            return l.numero_lote + ': ' + l.cantidad;
+          }).join(', ') + ')';
+        }).join(' · ');
+
+        mostrarOk('<strong>Pedido #' + esc(resp.pedido.id_pedido) + ' registrado.</strong> ' +
+          esc(r.unidades || 0) + ' und · ' + esc(fmtMoney(r.total || 0)) + '. ' +
+          (lotesTxt ? 'Inventario descontado: ' + esc(lotesTxt) + '.' : ''));
+
+        fe.value = '';
+        lineasEl.innerHTML = '';
+        crearLinea();
+        actualizarResumen();
+        cargarCatalogos();
+        cargarHistorial();
+      })
+      .catch(function(err){
+        mostrarError(err.message || 'Error al registrar el pedido.');
+      })
+      .finally(function(){
+        if(btn){ btn.disabled = false; btn.textContent = 'Confirmar pedido'; }
+      });
+  });
+
+  document.getElementById('agregar').addEventListener('click', function(){
+    crearLinea();
+    actualizarResumen();
+  });
+
+  cli.addEventListener('change', actualizarResumen);
+  fe.addEventListener('input', actualizarResumen);
+  fe.addEventListener('change', actualizarResumen);
+
+  document.getElementById('form-cliente').addEventListener('submit', function(e){
+    e.preventDefault();
+    var form = this;
+    var err = document.getElementById('error-cliente');
+    var okCli = document.getElementById('ok-cliente');
+    if(err) err.hidden = true;
+    if(okCli) okCli.hidden = true;
+
+    var campos = [
+      { id: 'cn', field: 'nombre', msg: 'Escriba el nombre o razón social.' },
+      { id: 'cd', field: 'documento', msg: 'Escriba el documento o NIT.' },
+      { id: 'ct', field: 'telefono', msg: 'Escriba el teléfono.' }
+    ];
+    var ok = true, first = null;
+    campos.forEach(function(c){
+      var input = document.getElementById(c.id);
+      var field = form.querySelector('[data-field="' + c.field + '"]');
+      if(!input.value.trim()){
+        setErr(field, true, c.msg);
+        ok = false; first = first || input;
+      } else setErr(field, false, '');
+    });
+
+    if(!ok){
+      if(err) err.hidden = false;
+      if(first) first.focus();
+      return;
+    }
+
+    var body = {
+      nombre: document.getElementById('cn').value.trim(),
+      documento: document.getElementById('cd').value.trim(),
+      telefono: document.getElementById('ct').value.trim(),
+      direccion: document.getElementById('cdir').value.trim()
+    };
+
+    var btn = form.querySelector('button[type="submit"]');
+    if(btn){ btn.disabled = true; btn.textContent = 'Guardando…'; }
+
+    window.api('/clientes', { method: 'POST', body: body })
+      .then(function(nuevo){
+        if(okCli) okCli.hidden = false;
+        form.reset();
+        return cargarCatalogos().then(function(){
+          if(nuevo && nuevo.id_cliente) cli.value = nuevo.id_cliente;
+          actualizarResumen();
+        });
+      })
+      .catch(function(ex){
+        if(err){
+          err.hidden = false;
+          var p = err.querySelector('p');
+          if(p) p.innerHTML = '<strong>No se guardó el cliente.</strong> ' + esc(ex.message || '');
+        }
+      })
+      .finally(function(){
+        if(btn){ btn.disabled = false; btn.textContent = 'Guardar cliente'; }
+      });
+  });
+
+  function cargarHistorial(){
+    return window.api('/pedidos').then(function(data){
+      data = data || [];
+      var cuerpo = document.getElementById('cuerpo-pedidos');
+      var lista = document.getElementById('lista-pedidos');
+      var vacio = document.getElementById('sin-pedidos');
+      if(cuerpo) cuerpo.innerHTML = '';
+      if(lista) lista.innerHTML = '';
+      if(vacio) vacio.hidden = data.length > 0;
+
+      data.forEach(function(p){
+        var detalles = p.detalle_pedido || [];
+        var unidades = detalles.reduce(function(s, d){ return s + Number(d.cantidad || 0); }, 0);
+        var fac = Array.isArray(p.factura) ? p.factura[0] : p.factura;
+        var total = fac ? Number(fac.total || 0) : 0;
+        var cliente = p.cliente ? p.cliente.nombre : '—';
+        var est = estadoInfo(p.estado);
+        var prods = detalles.map(function(d){
+          return (d.producto ? d.producto.nombre : 'Producto') + ' ×' + d.cantidad;
+        }).join(', ');
+
+        var acciones = '';
+        if(p.estado === 'pendiente'){
+          acciones = '<div class="acciones-pedido">' +
+            '<button class="btn sec" type="button" data-id="' + p.id_pedido + '" data-estado="entregado">Entregado</button>' +
+            '<button class="btn sec" type="button" data-id="' + p.id_pedido + '" data-estado="cancelado">Cancelar</button>' +
+            '</div>';
+        } else {
+          acciones = '<span class="hint">—</span>';
+        }
+
+        if(cuerpo){
+          var tr = document.createElement('tr');
+          tr.innerHTML = '<td>' + esc(fmtFecha(p.fecha_pedido)) + '</td>' +
+            '<td>' + esc(cliente) + '</td>' +
+            '<td>' + esc(fmtEntrega(p.fecha_entrega)) + '</td>' +
+            '<td><span class="' + est.clase + '">' + esc(est.texto) + '</span></td>' +
+            '<td>' + esc(unidades) + ' und</td>' +
+            '<td>' + esc(fmtMoney(total)) + '</td>' +
+            '<td>' + acciones + '</td>';
+          cuerpo.appendChild(tr);
+        }
+
+        if(lista){
+          var li = document.createElement('li');
+          li.innerHTML = '<div class="r"><strong>Pedido #' + esc(p.id_pedido) + ' · ' + esc(cliente) + '</strong>' +
+            '<span class="' + est.clase + '">' + esc(est.texto) + '</span></div>' +
+            '<p>' + esc(prods || 'Sin detalle') + '</p>' +
+            '<p>' + esc(unidades) + ' und · ' + esc(fmtMoney(total)) + ' · entrega ' + esc(fmtEntrega(p.fecha_entrega)) + '</p>' +
+            acciones;
+          lista.appendChild(li);
+        }
+      });
+    }).catch(function(err){
+      var vacio = document.getElementById('sin-pedidos');
+      if(vacio){
+        vacio.hidden = false;
+        var p = vacio.querySelector('p');
+        if(p) p.innerHTML = '<strong>No se pudo cargar el historial:</strong> ' + esc(err.message || err);
+      }
+    });
+  }
+
+  function cambiarEstado(id, estado, btn){
+    var original = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '…';
+
+    window.api('/pedidos/' + id + '/estado', { method: 'PATCH', body: { estado: estado } })
+      .then(function(){
+        mostrarOk('<strong>Pedido #' + esc(id) + ' marcado como ' + esc(estado) + '.</strong>' +
+          (estado === 'cancelado' ? ' Inventario repuesto en sus lotes.' : ''));
+        cargarCatalogos();
+        cargarHistorial();
+      })
+      .catch(function(err){
+        mostrarError(err.message || 'No se pudo cambiar el estado.', 'No se pudo actualizar el pedido.');
+        btn.disabled = false;
+        btn.textContent = original;
+      });
+  }
+
+  document.addEventListener('click', function(e){
+    var btn = e.target.closest('button[data-estado]');
+    if(!btn) return;
+    var id = btn.getAttribute('data-id');
+    var estado = btn.getAttribute('data-estado');
+    if(estado === 'cancelado' && !confirm('¿Cancelar el pedido #' + id + '? Se repondrá el inventario de sus lotes.')) return;
+    cambiarEstado(id, estado, btn);
+  });
+
+  fe.min = hoyISO();
+  crearLinea();
+  actualizarResumen();
+  cargarCatalogos();
+  cargarHistorial();
+})();
+</script>
 </body>
 </html>

@@ -61,6 +61,13 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 ```
 > Seed login: `admin@controlpan.com` / `Admin1234` (cambiar en producción).
 
+### Pedidos schema (required by the orders module)
+`cliente`, `pedido`, `detalle_pedido` and `factura` must exist (from the DB model). Key constraints:
+- `cliente`: `documento` UNIQUE (`varchar(20)`), `telefono` NOT NULL (`varchar(20)`), `nombre` (`varchar(100)`).
+- `pedido`: `estado ∈ {pendiente, entregado, cancelado}` (default `pendiente`), FKs to `cliente` and `empleado`.
+- `detalle_pedido`: `cantidad > 0`, `precio_unitario >= 0`, UNIQUE `(id_pedido, id_producto)`.
+- `factura`: `total >= 0`, `id_pedido` UNIQUE (1:1 with pedido).
+
 ## API Endpoints
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
@@ -75,6 +82,11 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 | POST | `/api/lotes` | sesión | Register lote + entrada movement + update product stock. Body: `{numero_lote, id_producto, cantidad, fecha_produccion, fecha_vencimiento, observaciones}` |
 | GET | `/api/movimientos` | sesión | Movement history with lote/product/empleado joins, ordered by fecha desc (max 200) |
 | POST | `/api/movimientos` | sesión | Register movement. Body `{id_lote, tipo, cantidad, motivo}` where `tipo ∈ {entrada,salida,ajuste,merma}`. `id_empleado` from session |
+| GET | `/api/clientes` | sesión | List clients ordered by name |
+| POST | `/api/clientes` | sesión | Create client. Body `{nombre, documento, telefono, direccion}`. `documento` unique; `nombre` ≤ 100, `documento`/`telefono` ≤ 20 |
+| GET | `/api/pedidos` | sesión | Order history with cliente/empleado/detalle/producto/factura joins, ordered by fecha_pedido desc (max 200) |
+| POST | `/api/pedidos` | sesión | Create order. Body `{id_cliente, fecha_entrega, items:[{id_producto, cantidad, precio_unitario}]}`. Discounts inventory FIFO from valid lots, creates salida movements + detalle + factura |
+| PATCH | `/api/pedidos/:id/estado` | sesión | Change pending order to `entregado` or `cancelado`. Cancelling restores lot inventory and product stock |
 | POST | `/api/empleados` | sesión | Create employee with bcrypt password. Body `{nombres, apellidos, cedula, fecha_nacimiento, correo, cargo|id_cargo, clave}` |
 
 **Error format**: `{ "mensaje": "..." }` with status 400 (client), 401 (no auth), 404 (not found), 409 (conflict), or 500 (server).
@@ -83,14 +95,15 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 
 ## Frontend (static, served from `public/`)
 - `index.html` — **login real** → POST `/api/login` (redirects to `inventario.html` only on success)
-- `inventario.html` — KPIs + product table + filters (consumes GET/POST/PATCH)
+- `inventario.html` — panel real: KPIs de lotes vigentes, alerta de vencimientos (≤ 3 días), aviso de desfase stock vs lotes, listado de lotes con estado y tabla de productos con filtros (consume `GET /api/productos` y `GET /api/lotes`; el cálculo de vencimientos es del lado del cliente)
 - `lote.html` — **register lote with full traceability** → POST `/api/lotes` (loads products from GET `/api/productos`, auto-generates lote number, validates dates)
 - `movimiento.html` — **real movements**: loads lotes from GET `/api/lotes`, posts to POST `/api/movimientos`, shows stock + lot available and the movement history
-- `pedido.html` — form not yet wired to API
+- `pedido.html` — **real orders**: loads clients/products/lotes, multi-line order, live summary card, FIFO lot discount, factura, history with estado actions
 - `empleado.html` — **register employee with password** → POST `/api/empleados`
 - `js/app.js` — shared: `window.api(path, opts)` helper (redirects to login on 401 except `/login`), form validation (`data-rules`), accessible menu, `[data-logout]` handler
 
 ## Architecture Notes
+- **Procesos documentados**: `docs/PROCESOS.md` describe el flujo completo de auth, lotes, movimientos, clientes, pedidos, panel y empleados, con validaciones, compensaciones y deuda técnica.
 - **CommonJS** (`"type": "commonjs"` in package.json) — use `require`, not `import`
 - **Express 5** — `app.use(express.json())` built-in body parser
 - **Supabase client** singleton at module level
@@ -98,6 +111,7 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 - **Middleware order matters**: session → page guard → `express.json()` → `express.static()` → routes.
 - **Stock logic**: `entrada` adds, `salida`/`merma` subtracts (blocks if negative), `ajuste` sets absolute.
 - **Movements ledger**: `POST /api/movimientos` updates `producto.stock` **and** inserts into `movimiento` (with compensation if the insert fails). `POST /api/lotes` also inserts an `entrada` movement (`Producción del lote ...`). Lot availability is rebuilt from movements (`calcularDisponible`): entrada +, salida/merma −, ajuste = absolute. Legacy lotes without history fall back to `lote.cantidad`.
+- **Orders**: `POST /api/pedidos` sells only from **valid lots** (`fecha_vencimiento >= today`) using FIFO by expiration. Each allocation creates a `salida` movement (`Pedido #<id> · <cliente>`), updates `producto.stock`, writes `detalle_pedido` and `factura`, and compensates on failure. `PATCH /api/pedidos/:id/estado` only accepts `entregado`/`cancelado` from `pendiente`; cancelling finds the order's salida movements by that motivo prefix and creates matching `entrada` movements to restore lot availability and stock.
 - **Legacy endpoint**: `PATCH /api/productos/:id/stock` still exists but does **not** write a movement. `movimiento.html` no longer uses it; prefer `POST /api/movimientos` for auditable changes.
 
 ## Common Gotchas
@@ -108,8 +122,10 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 5. **No `cargo` rows** → POST `/api/empleados` auto-creates the cargo by name
 6. **Movements fail** → `movimiento` needs `id_lote` and `id_empleado` (both NOT NULL, FK) and `tipo` CHECK `{entrada,salida,ajuste,merma}`; `cantidad > 0`. If the FK to `empleado` is missing, `POST /api/movimientos` returns 500.
 7. **`movimiento.html` lot select empty** → there are no lotes yet; create one in `lote.html`. Movements are per lote, not per product.
-8. **Frontend calls `/api/...`** — expects same-origin (served by same Express)
-9. **Port 3000 already in use** → a second `node server.js` prints the startup message then exits; kill the stale `node` process first
+8. **Orders fail** → `cliente`, `pedido`, `detalle_pedido` and `factura` must exist. `pedido` needs `id_cliente` + `id_empleado`; `detalle_pedido` has UNIQUE `(id_pedido, id_producto)`; `factura.id_pedido` is UNIQUE. `POST /api/pedidos` sells only from non-expired lotes, so a product can have stock but no sellable lots.
+9. **Stock vs lot availability mismatch** → `producto.stock` is a running total, while `GET /api/lotes` rebuilds `disponible` from movements. Direct edits or the legacy `PATCH /api/productos/:id/stock` can desync them. A single `POST /api/movimientos` `ajuste` cannot fix an existing offset (it also changes stock by the delta). Decide the real physical count, make a one-time correction, then use movements only.
+10. **Frontend calls `/api/...`** — expects same-origin (served by same Express)
+11. **Port 3000 already in use** → a second `node server.js` prints the startup message then exits; kill the stale `node` process first
 
 ## Verification Steps
 ```bash
@@ -131,7 +147,19 @@ curl -b cookies.txt http://localhost:3000/api/movimientos
 curl -b cookies.txt -X POST http://localhost:3000/api/movimientos \
   -H "Content-Type: application/json" \
   -d '{"id_lote":3,"tipo":"salida","cantidad":1,"motivo":"Venta"}'
+# 7. Orders (with session cookie jar)
+curl -b cookies.txt http://localhost:3000/api/clientes
+curl -b cookies.txt -X POST http://localhost:3000/api/clientes \
+  -H "Content-Type: application/json" \
+  -d '{"nombre":"Cliente Demo","documento":"900123456","telefono":"3001234567","direccion":"Calle 1 #2-3"}'
+curl -b cookies.txt http://localhost:3000/api/pedidos
+curl -b cookies.txt -X POST http://localhost:3000/api/pedidos \
+  -H "Content-Type: application/json" \
+  -d '{"id_cliente":1,"fecha_entrega":"2026-12-20","items":[{"id_producto":21,"cantidad":1,"precio_unitario":1000}]}'
+curl -b cookies.txt -X PATCH http://localhost:3000/api/pedidos/1/estado \
+  -H "Content-Type: application/json" \
+  -d '{"estado":"cancelado"}'
 ```
 
 ## Changelog
-See `CHANGELOG.md` for versioned history (v0.1.0 → v0.1.7) and pending checklist.
+See `CHANGELOG.md` for versioned history (v0.1.0 → v0.1.8) and pending checklist.

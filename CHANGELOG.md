@@ -350,6 +350,126 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 
 ---
 
+## [v0.1.8] — 2026-12-04 — Módulo de pedidos real (clientes, detalle, factura e inventario FIFO)
+
+### [Auditoría previa]
+- `public/pedido.html` era una **maqueta estática**: clientes y productos escritos a mano, sin llamada a la API, sin resumen dinámico y sin persistencia.
+- Las tablas `cliente`, `pedido`, `detalle_pedido` y `factura` **ya existían** en Supabase, pero no había endpoints que las usaran.
+- El inventario real vive en los **lotes** (`movimiento`), no solo en `producto.stock`. Un pedido que solo reste `producto.stock` dejaría los lotes inconsistentes.
+
+### [Agregado]
+- **`GET /api/clientes`** (sesión): lista clientes ordenados por nombre.
+- **`POST /api/clientes`** (sesión): registra `{nombre, documento, telefono, direccion}`.
+  - Valida obligatorios y longitudes (`nombre` ≤ 100, `documento` y `telefono` ≤ 20).
+  - Documento duplicado → `409`.
+- **`GET /api/pedidos`** (sesión): historial con joins a `cliente`, `empleado`, `detalle_pedido` (con `producto`) y `factura`, ordenado por `fecha_pedido` desc (máx. 200).
+- **`POST /api/pedidos`** (sesión): registra un pedido con varias líneas.
+  - Body: `{id_cliente, fecha_entrega, items:[{id_producto, cantidad, precio_unitario}]}`.
+  - Crea `pedido` en estado `pendiente`, su `detalle_pedido` y su `factura`.
+  - **Descuenta inventario al crear**: asigna primero los lotes que vencen antes (FIFO por `fecha_vencimiento`) y solo lotes vigentes (`fecha_vencimiento >= hoy`).
+  - Cada asignación crea un movimiento `salida` en `movimiento` con motivo `Pedido #<id> · <cliente>`, y actualiza `producto.stock`.
+  - Valida cliente existente, fecha no anterior a hoy, al menos una línea, cantidades enteras > 0, producto no repetido, precio ≥ 0 y existencias suficientes.
+  - **Compensación**: si falla cualquier paso, revierte stock, movimientos, detalle, factura y pedido.
+- **`PATCH /api/pedidos/:id/estado`** (sesión): cambia un pedido `pendiente` a `entregado` o `cancelado`.
+  - `entregado`: solo cambia el estado (el inventario ya se descontó al crear).
+  - `cancelado`: busca las salidas del pedido por el prefijo de motivo, crea movimientos de `entrada` en los mismos lotes y repone `producto.stock`.
+  - Estados finales no se pueden volver a cambiar (`409`).
+
+### [Modificado]
+- **`public/pedido.html`** reescrito por completo:
+  - **Clientes reales** desde `GET /api/clientes` (antes eran opciones fijas).
+  - **Productos reales** desde `GET /api/productos` + disponibilidad desde `GET /api/lotes`.
+  - **Varias líneas por pedido** (producto, cantidad y precio unitario) con subtotal, agregar/quitar y validación de producto repetido.
+  - **Recuadro Resumen a la derecha con actualización en vivo** (cliente, entrega, productos, unidades y total) como recordatorio mientras se llena el formulario.
+  - Formulario **Registrar cliente** en la misma página; al guardar, el cliente aparece y queda seleccionado.
+  - Sección **Últimos pedidos** (tabla en escritorio, tarjetas en móvil) con estado, unidades, total y acciones **Entregado / Cancelar**.
+  - Mensajes de éxito con número de pedido, unidades, total y lotes descontados.
+  - Fecha de entrega con mínimo en hoy; cantidades y precios con campos numéricos.
+- **`public/css/styles.css`**: estilos para líneas de pedido (`.linea`, `.lineas`, `.acciones-pedido`) y badge de estado entregado (`.badge.ok`).
+
+### [Corregido]
+- El módulo de pedidos ya **no es una maqueta**: persiste en `pedido`, `detalle_pedido` y `factura`, y descuenta inventario de forma auditable.
+- Se eliminó la inconsistencia de descontar solo `producto.stock` sin tocar los lotes.
+- El resumen ya no queda fijo: se actualiza con cada cambio del formulario.
+
+### [Validación realizada]
+- Login admin → 200.
+- `POST /api/clientes` → 201; documento > 20 → 400; documento duplicado → 409; sin teléfono → 400.
+- `POST /api/pedidos` con 1 und → 201; `detalle_pedido` y `factura` (total 1000) creados; `salida` registrada; stock 50→49 y lote 3→2.
+- `GET /api/pedidos` → pedido con cliente, empleado, detalle, producto y factura.
+- `PATCH .../estado` a `entregado` → 200; intento de cancelarlo después → 409.
+- Pedido de 2 und → lote 2→0; `cancelado` → lote 0→2 y stock repuesto (47→49).
+- Cantidad excesiva → 400 "Disponible: 2 und".
+- Producto repetido → 400.
+- Cliente inexistente → 404.
+- Estado inválido → 400.
+- Fecha anterior a hoy → 400.
+- `pedido.html` con sesión → 200; sin sesión → 302 a `/index.html`.
+- Sintaxis de `server.js` y script inline de `pedido.html` → OK.
+- Datos de prueba eliminados; se conservaron los 3 movimientos originales, `stock: 50`, lote con `disponible: 3`, sin pedidos y con el cliente existente.
+
+### [Observación de datos]
+- El producto 21 tiene `stock: 50` pero sus lotes solo suman `disponible: 3`. Esa diferencia viene de cambios directos de stock (endpoint antiguo `PATCH` o edición manual) que no generan movimientos. El módulo de pedidos vende correctamente solo las 3 unidades de lotes vigentes.
+- Para reconciliar: definir el conteo físico real y hacer una corrección única. Un solo `ajuste` no corrige el desfase porque también mueve el stock por la diferencia. Después de reconciliar, usar solo `POST /api/movimientos` para que stock y lotes se mantengan alineados.
+
+---
+
+## [v0.1.9] — 2026-12-11 — Panel real: alertas de vencimiento y lotes en existencia (RF-02/RF-03)
+
+### [Agregado]
+- **`public/inventario.html`** — el panel dejó de ser estático:
+  - **KPIs reales** calculados desde los lotes: unidades en lotes vigentes, lotes vigentes y lotes por vencer (≤ 3 días).
+  - **Alerta dinámica de vencimientos** (`#alerta-venc`): avisa cuántos lotes vencen en 3 días o menos y cuántos ya vencieron con unidades. Si no hay ninguno, la alerta se oculta.
+  - **Listado “Lotes en existencia”** con lote, producto, disponible, fecha de vencimiento e insignia de estado (`Vigente`, `Por vencer`, `Vencido`). Tabla en escritorio y tarjetas en móvil.
+  - **Aviso de desfase** (`#alerta-desfase`): compara `producto.stock` con la suma de sus lotes y avisa cuando no coinciden, para no vender sobre datos inconsistentes.
+  - **Fecha real** en el texto de bienvenida (`al DD/MM/AAAA`) y total de unidades en lotes vigentes.
+
+### [Modificado]
+- **`public/inventario.html`** — carga `GET /api/productos` y `GET /api/lotes` en paralelo con `Promise.all`; se eliminaron la fecha fija “20/10/2026” y la alerta fija “2 lotes vencen en menos de 3 días”.
+- **`public/css/styles.css`** — nueva insignia `.badge.bad` para lotes vencidos.
+
+### [Corregido]
+- RF-03 (alertar lotes próximos a vencer) ya se calcula con datos reales y no con texto de maqueta.
+- El panel muestra el inventario por lote (RF-02) además del total por producto.
+
+### [Validación realizada]
+- `POST /api/login` → 200; `GET /api/lotes` → 200; `GET /inventario.html` con sesión → 200.
+- El HTML servido ya no contiene la fecha ni la alerta fijas.
+- Datos al momento de la prueba: lote `L-20261204-428` con `disponible: 0` y producto con `stock: 47`; el panel muestra “sin unidades en lotes” y el aviso de desfase.
+
+### [Observación de datos]
+- El lote 3 llegó a 0 unidades por los movimientos registrados (10 de producción − 5 salida − 2 merma − 3 del pedido #3). El desfase `stock: 47` vs `lotes: 0` sigue pendiente de reconciliación con el conteo físico real.
+
+---
+
+## [v0.1.10] — 2026-12-11 — Documentación de procesos
+
+### [Agregado]
+- **`docs/PROCESOS.md`** — manual de procesos del sistema, basado en el código real:
+  - Arquitectura por capas, orden del middleware y formato de errores.
+  - Proceso de autenticación y sesión (flujo, validaciones, seguridad y deuda).
+  - Registro de lotes (transacción lógica y compensaciones).
+  - Movimientos de inventario (fórmula de `disponible`, efecto por tipo y reversión).
+  - Registro de clientes.
+  - Registro de pedidos (validaciones, FIFO por vencimiento, factura, compensación y máquina de estados).
+  - Cancelación de pedidos (reposición por prefijo de motivo).
+  - Panel de inventario (KPIs, clasificación por vencimiento, alertas y aviso de desfase).
+  - Registro de empleados.
+  - Matriz completa de endpoints, estado actual de datos, deuda técnica y verificación rápida.
+
+### [Modificado]
+- **`AGENTS.md`** — se agregó la referencia al manual de procesos.
+
+### [Detalle técnico]
+- La documentación se elaboró leyendo `server.js` y `public/*.html`; no se modificó lógica de la aplicación.
+- Se dejaron explícitas las dependencias frágiles: prefijo `Pedido #<id> · ` para cancelar, entrada `Producción del lote ...` para calcular el disponible y el endpoint legado que no genera movimiento.
+
+### [Validación]
+- Contraste de cada proceso con su endpoint y sus validaciones en `server.js`.
+- Datos de ejemplo tomados del estado real: producto 21 con `stock: 47` y lote `L-20261204-428` con `disponible: 0`.
+
+---
+
 ## [v0.2.0] — 2026-12-04 — Próximos pasos (plantilla)
 
 ### [Pendiente] — Prioridad alta
