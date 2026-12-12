@@ -15,7 +15,7 @@ Las páginas de `public/` no funcionan abriéndolas como archivo: necesitan el s
 | Página | Acciones |
 |---|---|
 | `index.html` | Iniciar sesión y cerrar sesión |
-| `inventario.html` | Ver KPIs, alertas de vencimiento y lotes; buscar y filtrar productos; **crear producto**; **editar nombre, precio y descripción**; consultar el estado por vencimiento de cada producto |
+| `inventario.html` | Ver KPIs, alertas de vencimiento y lotes; buscar y filtrar productos; **crear producto**; **editar nombre, precio y descripción**; **eliminar productos sin lotes ni pedidos**; consultar el estado por vencimiento de cada producto |
 | `lote.html` | Registrar un lote de producción: genera el movimiento de entrada y suma stock |
 | `movimiento.html` | Registrar entradas, salidas, mermas y ajustes por lote, y revisar el historial |
 | `pedido.html` | Registrar clientes, armar pedidos de varias líneas, ver el resumen en vivo, entregar o cancelar |
@@ -28,6 +28,15 @@ El inventario arranca vacío. Para poder vender hace falta, en este orden:
 2. **Lote** → `lote.html` (es lo que carga el stock real).
 3. **Cliente** → `pedido.html`.
 4. **Pedido** → `pedido.html` (solo consume lotes vigentes, FIFO por vencimiento).
+
+## Pruebas
+Con el servidor arriba, desde la raíz del proyecto:
+
+```bash
+npm test
+```
+
+Ejecuta 50 pruebas de extremo a extremo (sesión, catálogo, lotes, movimientos, clientes, pedidos y empleados), crea datos temporales `E2E-<timestamp>` y los elimina al terminar.
 
 ## Publicación
 La maqueta estática original se publicó en GitHub Pages, pero esta versión con API y sesión requiere un servidor Node (por ejemplo Render, Railway o un VPS) y las variables de entorno configuradas allí.

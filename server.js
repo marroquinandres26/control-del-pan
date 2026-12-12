@@ -300,6 +300,51 @@ app.patch("/api/productos/:id", requireAuth, async (req, res) => {
   }
 });
 
+/** Eliminar un producto sin historial (lotes o pedidos) */
+app.delete("/api/productos/:id", requireAuth, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { data: producto, error } = await supabase
+      .from("producto")
+      .select("id_producto, nombre")
+      .eq("id_producto", id)
+      .maybeSingle();
+    if (error) throw error;
+    if (!producto) {
+      return res.status(404).json({ mensaje: "Producto no encontrado." });
+    }
+
+    const { count: lotes, error: errLotes } = await supabase
+      .from("lote")
+      .select("id_lote", { count: "exact", head: true })
+      .eq("id_producto", id);
+    if (errLotes) throw errLotes;
+    if (lotes > 0) {
+      return res.status(409).json({
+        mensaje: `El producto tiene ${lotes} lote(s) registrado(s); no se puede eliminar.`
+      });
+    }
+
+    const { count: detalles, error: errDet } = await supabase
+      .from("detalle_pedido")
+      .select("id_detalle", { count: "exact", head: true })
+      .eq("id_producto", id);
+    if (errDet) throw errDet;
+    if (detalles > 0) {
+      return res.status(409).json({
+        mensaje: `El producto aparece en ${detalles} pedido(s); no se puede eliminar.`
+      });
+    }
+
+    const { error: errDel } = await supabase.from("producto").delete().eq("id_producto", id);
+    if (errDel) throw errDel;
+
+    res.json({ mensaje: "Producto eliminado.", producto });
+  } catch (err) {
+    res.status(500).json({ mensaje: err.message });
+  }
+});
+
 /** Actualizar el stock de un producto (entrada, salida, merma o ajuste) */
 app.patch("/api/productos/:id/stock", requireAuth, async (req, res) => {
   try {

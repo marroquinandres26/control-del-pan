@@ -570,21 +570,69 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 
 ---
 
+## [v0.1.16] — 2026-12-11 — Suite de pruebas E2E
+
+### [Agregado]
+- **`tests/e2e.js`** — suite de extremo a extremo contra el servidor y la base reales, sin dependencias nuevas:
+  - **Salud, sesión y guard**: `/api/salud`, login sin datos (`400`), clave incorrecta (`401`), login válido (`200` + cookie), `/api/me`, redirección de páginas protegidas y `401` en API sin sesión.
+  - **Catálogo**: alta (`201`), validación de nombre, edición de precio (`200`), precio negativo (`400`), producto inexistente (`404`).
+  - **Lotes**: fechas invertidas (`400`), registro con entrada y stock (`201`), número duplicado (`409`), `disponible` calculado.
+  - **Movimientos**: motivo obligatorio, tipo inválido, salida, merma, exceso (`400`), ajuste absoluto e historial completo del lote.
+  - **Clientes**: teléfono obligatorio (`400`), alta (`201`) y documento duplicado (`409`).
+  - **Pedidos**: fecha pasada, sin líneas, producto repetido, cliente inexistente, cantidad excesiva; creación con FIFO, descuento de stock y factura; estado inválido, entrega (`200`), bloqueo tras entregar (`409`); cancelación con reposición y movimientos auditables.
+  - **Empleados**: contraseña corta (`400`), alta (`201`) sin exponer `password_hash` y correo duplicado (`409`).
+- **`package.json`** — script `npm test` → `node tests/e2e.js`.
+
+### [Detalles de implementación]
+- Cada ejecución usa datos temporales con la marca `E2E-<timestamp>`.
+- Al terminar, la suite elimina con el cliente de Supabase todo lo creado (factura → detalle → pedido → movimiento → lote → cliente → producto → empleado) y compara los conteos iniciales y finales.
+- No imprime credenciales ni valores de `.env`.
+
+### [Validación realizada]
+- `npm test` → **46/46 pruebas correctas**.
+- Conteos iniciales y finales idénticos: 3 productos, 0 lotes, 0 movimientos, 0 pedidos, 0 clientes.
+- La limpieza reportó `ok` en las ocho tablas afectadas.
+
+---
+
+## [v0.1.17] — 2026-12-11 — Eliminación segura de productos
+
+### [Agregado]
+- **`DELETE /api/productos/:id`** — elimina un producto solo si no tiene historial:
+  - `404` si no existe.
+  - `409` si tiene lotes registrados o aparece en `detalle_pedido`, para no romper trazabilidad ni facturas.
+  - `200` con el producto eliminado cuando no hay dependencias.
+- **`public/inventario.html`** — botón **Eliminar** en la columna Acciones (tabla y tarjetas móviles) con confirmación que muestra el nombre del producto.
+- **`public/css/styles.css`** — estilo `.btn.danger` para acciones destructivas.
+
+### [Modificado]
+- **`tests/e2e.js`** — cuatro pruebas nuevas: `DELETE` sin sesión (`401`), producto inexistente (`404`), eliminación de producto sin historial (`200`) y bloqueo de producto con lotes (`409`).
+- **`docs/PROCESOS.md`** — sección 8.4 “Eliminación”, matriz de endpoints y límites actualizados.
+- **`AGENTS.md`** — endpoint `DELETE` documentado.
+
+### [Validación realizada]
+- `npm test` → **50/50 pruebas correctas**; conteos iniciales y finales idénticos (3 productos, 0 lotes, 0 movimientos, 0 pedidos, 0 clientes).
+- `/inventario.html` → `200` con botón Eliminar, confirmación y estilos.
+- Scripts inline de las cuatro páginas compilan sin errores.
+
+---
+
 ## [v0.2.0] — 2026-12-11 — Próximos pasos (actualizado)
 
 ### [Estado del sistema]
 - Autenticación con sesión, guard de páginas y `requireAuth` en toda la API.
-- Catálogo de productos con alta y edición (nombre, descripción y precio).
+- Catálogo de productos con alta, edición y eliminación segura (bloqueada si tiene lotes o pedidos).
 - Lotes con movimiento de entrada y disponible calculado desde movimientos.
 - Movimientos auditables por lote (`entrada`, `salida`, `merma`, `ajuste`).
 - Clientes y pedidos con FIFO por vencimiento, factura, entrega y cancelación con reposición.
 - Panel con KPIs, alertas de vencimiento, estado por producto y aviso de desfase.
 - Empleados con contraseña cifrada.
+- Suite E2E de **50 pruebas** ejecutable con `npm test`, con datos temporales y limpieza automática.
 - Inventario reiniciado: 0 lotes y 0 movimientos. Catálogo: 3 productos a 7200 COP con stock 0.
 
 ### [Pendiente] — Prioridad alta
-- [ ] Pruebas automatizadas con Jest + Supertest: login, lotes, movimientos, pedidos, cancelación y validaciones.
-- [ ] `DELETE /api/productos/:id` con validación de dependencias (lotes y pedidos); hoy no se puede retirar un producto desde la app.
+- [ ] Pruebas unitarias con Jest + Supertest para las rutas (la suite E2E ya cubre el flujo completo contra la base real).
+- [ ] Edición y eliminación de clientes (hoy solo se crean y se listan).
 - [ ] Decidir y alinear la duración de la sesión (código 8 h vs documento 15 min).
 
 ### [Pendiente] — Prioridad media
@@ -619,7 +667,10 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 | 2026-12-11 | Andres | **Estado por vencimiento por producto** (Vigente / Por vencer / Vencido / Sin lotes) y tarjetas móviles | `public/inventario.html` | ✅ Hecho |
 | 2026-12-11 | Andres | **Edición de productos** (`PATCH /api/productos/:id`) con diálogo en el panel y precios en pesos | `server.js`, `public/inventario.html`, `public/css/styles.css` | ✅ Hecho |
 | 2026-12-11 | Andres | **Documentación de cierre**: README de `public/`, recorrido desde cero y checklist actualizado | `public/README.md`, `docs/PROCESOS.md`, `CHANGELOG.md` | ✅ Hecho |
-| — | — | *(Pendiente)* Pruebas automatizadas con Jest + Supertest | `tests/` | ⏳ Pendiente |
+| 2026-12-11 | Andres | **Suite E2E** con `npm test`: 46 pruebas iniciales contra servidor y base reales, con limpieza | `tests/e2e.js`, `package.json` | ✅ Hecho |
+| 2026-12-11 | Andres | **Eliminación de productos** (`DELETE /api/productos/:id`) con bloqueo por dependencias y botón en el panel | `server.js`, `public/inventario.html`, `public/css/styles.css` | ✅ Hecho |
+| 2026-12-11 | Andres | Suite ampliada a **50 pruebas** y documentación de eliminación | `tests/e2e.js`, `docs/PROCESOS.md`, `CHANGELOG.md` | ✅ Hecho |
+| — | — | *(Pendiente)* Pruebas unitarias con Jest + Supertest | `tests/` | ⏳ Pendiente |
 | — | — | *(Pendiente)* Límite de intentos de login y duración de sesión definitiva | `server.js` | ⏳ Pendiente |
 | — | — | *(Pendiente)* Commit y subida de los cambios | Git | ⏳ Pendiente |
 
@@ -661,6 +712,7 @@ Cada vez que realicen un cambio en el proyecto, agreguen una entrada nueva **al 
 - [x] `GET /api/productos` lista productos (o array vacío si no hay datos)
 - [x] `POST /api/productos` crea producto con stock inicial
 - [x] `PATCH /api/productos/:id` edita nombre, descripción y precio
+- [x] `DELETE /api/productos/:id` elimina productos sin lotes ni pedidos
 - [x] `PATCH /api/productos/:id/stock` actualiza stock (legado, sin movimiento)
 - [x] **`GET /api/lotes` lista lotes con info de producto y `disponible`**
 - [x] **`POST /api/lotes` registra lote + movimiento de entrada + stock**
@@ -681,7 +733,8 @@ Cada vez que realicen un cambio en el proyecto, agreguen una entrada nueva **al 
 - [x] **`POST /api/logout` cierra sesión**
 - [x] **Páginas internas y API protegidas sin sesión (401 / redirect)**
 - [x] Documentación en `CHANGELOG.md`, `docs/PROCESOS.md` y `public/README.md`
-- [ ] Pruebas automatizadas (Jest + Supertest)
+- [x] Pruebas E2E con `npm test` (50 pruebas, datos temporales y limpieza)
+- [ ] Pruebas unitarias con Jest + Supertest
 - [ ] Límite de intentos de login
 - [ ] Commit y subida al repositorio (`git add .` + `git commit`)
 

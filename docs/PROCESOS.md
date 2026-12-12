@@ -431,7 +431,20 @@ Desde el panel, **Nuevo producto** envía siempre `stock: 0`: el inventario entr
 
 En `inventario.html` la edición está en la columna **Acciones → Editar** (tabla y tarjetas móviles): abre un diálogo con nombre, precio y descripción, guarda con `PATCH` y recarga el panel.
 
-### 8.4 Presentación
+### 8.4 Eliminación
+
+`DELETE /api/productos/:id` solo borra productos **sin historial**: si tiene lotes o aparece en pedidos, responde `409` para no romper la trazabilidad.
+
+| Regla | Resultado |
+|---|---|
+| Producto inexistente | `404` |
+| Tiene lotes registrados | `409` |
+| Aparece en `detalle_pedido` | `409` |
+| Sin dependencias | `200` y el producto desaparece del catálogo |
+
+En el panel, la columna **Acciones** incluye **Eliminar**, que pide confirmación con el nombre del producto antes de llamar a la API.
+
+### 8.5 Presentación
 
 - El precio se muestra en pesos colombianos (`$ 7.200`) con `toLocaleString('es-CO')`, igual que en pedidos.
 - El estado por vencimiento del producto usa su lote con unidades y vencimiento más cercano: `Vigente`, `Por vencer`, `Vencido` o `Sin lotes` (con `—` en la fecha).
@@ -473,6 +486,7 @@ En `inventario.html` la edición está en la columna **Acciones → Editar** (ta
 | GET | `/api/productos` | Sí | — | `200 []` |
 | POST | `/api/productos` | Sí | `{nombre, descripcion, precio, id_categoria, stock}` | `201` |
 | PATCH | `/api/productos/:id` | Sí | `{nombre?, descripcion?, precio?}` | `200` (no toca `stock`); `404` si no existe |
+| DELETE | `/api/productos/:id` | Sí | — | `200`; `404` si no existe; `409` con lotes o pedidos |
 | PATCH | `/api/productos/:id/stock` | Sí | `{cantidad, tipo}` | `200` (legado, sin movimiento) |
 | GET | `/api/lotes` | Sí | — | `200 []` con `disponible` |
 | POST | `/api/lotes` | Sí | `{numero_lote, id_producto, cantidad, fechas, observaciones}` | `201` |
@@ -524,7 +538,15 @@ El desfase anterior (`stock: 47` vs. lotes `0`) se cerró al vaciar lotes y movi
 
 ## 12. Verificación rápida
 
-Con el servidor detenido, desde la raíz del proyecto:
+Pruebas automatizadas de extremo a extremo (servidor arriba):
+
+```bash
+npm test        # 50 pruebas: sesión, catálogo, lotes, movimientos, clientes, pedidos y empleados
+```
+
+La suite crea datos temporales `E2E-<timestamp>`, limpia la base al terminar y compara los conteos iniciales con los finales. También admite `BASE_URL`, `E2E_CORREO` y `E2E_CLAVE` como variables de entorno.
+
+Verificación manual, con el servidor detenido, desde la raíz del proyecto:
 
 ```bash
 npm install
@@ -579,6 +601,8 @@ Cada proceso descrito aquí corresponde a una versión del `CHANGELOG.md`:
 | Estado de vencimiento por producto | v0.1.13 |
 | Edición de productos y precios en pesos | v0.1.14 |
 | Documentación de cierre y recorrido desde cero | v0.1.15 |
+| Suite de pruebas E2E | v0.1.16 |
+| Eliminación segura de productos | v0.1.17 |
 
 ---
 
@@ -605,7 +629,6 @@ Reglas que conviene recordar durante el recorrido:
 
 ### 14.1 Qué no se puede hacer todavía
 
-- Eliminar productos (no hay `DELETE` ni botón en la interfaz).
 - Editar o eliminar clientes.
 - Editar un pedido ya creado (solo entregarlo o cancelarlo).
 - Exportar datos ni consultar reportes.

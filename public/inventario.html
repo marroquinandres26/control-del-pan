@@ -281,7 +281,7 @@
       // Fila de tabla
       var tr = document.createElement('tr');
       tr.innerHTML = '<td>' + nombre + '</td><td>' + stock + ' und</td><td>' + precio + '</td><td>' + est.vence + '</td><td><span class="' + est.cls + '">' + est.txt + '</span></td>' +
-        '<td><div class="acciones-pedido"><button class="btn sec" type="button" data-editar="' + p.id_producto + '">Editar</button></div></td>';
+        '<td><div class="acciones-pedido"><button class="btn sec" type="button" data-editar="' + p.id_producto + '">Editar</button><button class="btn danger" type="button" data-eliminar="' + p.id_producto + '">Eliminar</button></div></td>';
       cuerpo.appendChild(tr);
 
       // Tarjeta para móvil
@@ -290,7 +290,7 @@
         li.innerHTML = '<div class="r"><b>' + nombre + '</b><span class="' + est.cls + '">' + est.txt + '</span></div>' +
           '<p class="kpi">' + stock + ' und</p>' +
           '<p class="hint">Precio: ' + precio + ' · Vence: ' + est.vence + '</p>' +
-          '<div class="acciones-pedido"><button class="btn sec" type="button" data-editar="' + p.id_producto + '">Editar</button></div>';
+          '<div class="acciones-pedido"><button class="btn sec" type="button" data-editar="' + p.id_producto + '">Editar</button><button class="btn danger" type="button" data-eliminar="' + p.id_producto + '">Eliminar</button></div>';
         productosMovil.appendChild(li);
       }
 
@@ -494,6 +494,28 @@
       });
     });
   }
+
+  // Eliminación de producto: solo si no tiene lotes ni pedidos.
+  document.addEventListener('click', function(e){
+    var btn = e.target.closest ? e.target.closest('[data-eliminar]') : null;
+    if (!btn) return;
+
+    var id = Number(btn.getAttribute('data-eliminar'));
+    var prod = (window.__productos || []).filter(function(x){ return x.id_producto === id; })[0];
+    var nombre = prod ? prod.nombre : 'este producto';
+
+    if (!window.confirm('¿Eliminar "' + nombre + '"? Esta acción no se puede deshacer.')) return;
+
+    btn.disabled = true;
+    window.api('/productos/' + id, { method: 'DELETE' }).then(function(){
+      mensajeProducto('ok', '<strong>Producto eliminado:</strong> ' + nombre + '.');
+      cargar();
+    }).catch(function(err){
+      mensajeProducto('err', '<strong>No se pudo eliminar:</strong> ' + (err.message || err));
+    }).then(function(){
+      btn.disabled = false;
+    });
+  });
 
   filtroQ.addEventListener('input', function(){ aplicarFiltros(window.__productos); });
   filtroProd.addEventListener('change', function(){ aplicarFiltros(window.__productos); });

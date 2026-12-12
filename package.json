@@ -4,7 +4,8 @@
   "description": "Sistema de Inventario de la Distribuidora de Pan de Hamburguesa",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node tests/e2e.js"
   },
   "keywords": [],
   "author": "Andres Marroquin",

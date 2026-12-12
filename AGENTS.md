@@ -13,6 +13,7 @@ Express + Supabase inventory system for a burger bun distributor. Serves static 
 ```bash
 npm install          # install deps (express, @supabase/supabase-js, dotenv)
 npm start            # runs: node server.js → http://localhost:3000
+npm test             # E2E suite against the running server (creates and cleans temp data)
 ```
 
 ## Environment Setup (required before running)
@@ -84,6 +85,7 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 | GET | `/api/productos` | sesión | List all products |
 | POST | `/api/productos` | sesión | Create product with stock (auto-resolves/creates categoria "General") |
 | PATCH | `/api/productos/:id` | sesión | Edit product `{nombre?, descripcion?, precio?}`; validates lengths and `precio >= 0`; stock untouched |
+| DELETE | `/api/productos/:id` | sesión | Delete product only if it has no `lote` and no `detalle_pedido` rows; `409` otherwise |
 | PATCH | `/api/productos/:id/stock` | sesión | Update stock: `{cantidad, tipo}` where `tipo ∈ {entrada,salida,merma,ajuste}` |
 | GET | `/api/lotes` | sesión | List lotes with product join (`nombre`, `stock`) + computed `disponible`, ordered by created_at desc |
 | POST | `/api/lotes` | sesión | Register lote + entrada movement + update product stock. Body: `{numero_lote, id_producto, cantidad, fecha_produccion, fecha_vencimiento, observaciones}` |

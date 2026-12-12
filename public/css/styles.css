@@ -47,6 +47,8 @@ input::placeholder{color:var(--cafe);opacity:.7}
 .btn{display:inline-flex;align-items:center;justify-content:center;min-height:var(--tap);min-width:var(--tap);padding:0 1.25rem;border-radius:var(--r);border:2px solid var(--cafe);font:inherit;font-weight:700;cursor:pointer;text-decoration:none}
 .btn.pri{background:var(--cafe);color:var(--crema)}
 .btn.sec{background:var(--crema);color:var(--cafe)}
+.btn.danger{border-color:var(--ladrillo);color:var(--ladrillo)}
+.btn.danger:hover{background:var(--ladrillo);color:var(--crema)}
 .btn.block{width:100%}
 .actions{display:flex;flex-direction:column-reverse;gap:.75rem;margin-top:1.25rem}
 .pw{display:flex;gap:.5rem}.pw input{flex:1}
