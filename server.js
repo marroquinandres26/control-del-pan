@@ -755,6 +755,109 @@ app.post("/api/clientes", requireAuth, async (req, res) => {
   }
 });
 
+/** Editar un cliente (nombre, documento, teléfono o dirección) */
+app.patch("/api/clientes/:id", requireAuth, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { nombre, documento, telefono, direccion } = req.body;
+    const cambios = {};
+
+    if (nombre !== undefined) {
+      const n = String(nombre).trim();
+      if (!n) {
+        return res.status(400).json({ mensaje: "El nombre o razón social no puede estar vacío." });
+      }
+      if (n.length > 100) {
+        return res.status(400).json({ mensaje: "El nombre no puede superar 100 caracteres." });
+      }
+      cambios.nombre = n;
+    }
+
+    if (documento !== undefined) {
+      const d = String(documento).trim();
+      if (!d) {
+        return res.status(400).json({ mensaje: "El documento o NIT no puede estar vacío." });
+      }
+      if (d.length > 20) {
+        return res.status(400).json({ mensaje: "El documento no puede superar 20 caracteres." });
+      }
+      cambios.documento = d;
+    }
+
+    if (telefono !== undefined) {
+      const t = String(telefono).trim();
+      if (!t) {
+        return res.status(400).json({ mensaje: "El teléfono del cliente no puede estar vacío." });
+      }
+      if (t.length > 20) {
+        return res.status(400).json({ mensaje: "El teléfono no puede superar 20 caracteres." });
+      }
+      cambios.telefono = t;
+    }
+
+    if (direccion !== undefined) {
+      cambios.direccion = String(direccion == null ? "" : direccion).trim() || null;
+    }
+
+    if (!Object.keys(cambios).length) {
+      return res.status(400).json({ mensaje: "No hay campos para actualizar." });
+    }
+
+    const { data, error } = await supabase
+      .from("cliente")
+      .update(cambios)
+      .eq("id_cliente", id)
+      .select("id_cliente, nombre, documento, telefono, direccion");
+
+    if (error) {
+      if (/duplicate|unique/i.test(error.message)) {
+        return res.status(409).json({ mensaje: "Ya existe un cliente con ese documento." });
+      }
+      throw error;
+    }
+    if (!data || !data.length) {
+      return res.status(404).json({ mensaje: "Cliente no encontrado." });
+    }
+    res.json(data[0]);
+  } catch (err) {
+    res.status(500).json({ mensaje: err.message });
+  }
+});
+
+/** Eliminar un cliente sin pedidos asociados */
+app.delete("/api/clientes/:id", requireAuth, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { data: cliente, error } = await supabase
+      .from("cliente")
+      .select("id_cliente, nombre")
+      .eq("id_cliente", id)
+      .maybeSingle();
+    if (error) throw error;
+    if (!cliente) {
+      return res.status(404).json({ mensaje: "Cliente no encontrado." });
+    }
+
+    const { count, error: errPed } = await supabase
+      .from("pedido")
+      .select("id_pedido", { count: "exact", head: true })
+      .eq("id_cliente", id);
+    if (errPed) throw errPed;
+    if (count > 0) {
+      return res.status(409).json({
+        mensaje: `El cliente tiene ${count} pedido(s) registrado(s); no se puede eliminar.`
+      });
+    }
+
+    const { error: errDel } = await supabase.from("cliente").delete().eq("id_cliente", id);
+    if (errDel) throw errDel;
+
+    res.json({ mensaje: "Cliente eliminado.", cliente });
+  } catch (err) {
+    res.status(500).json({ mensaje: err.message });
+  }
+});
+
 /** Listar pedidos con cliente, empleado, detalle y factura */
 app.get("/api/pedidos", requireAuth, async (req, res) => {
   try {

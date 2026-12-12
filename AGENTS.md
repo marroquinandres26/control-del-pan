@@ -93,6 +93,8 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 | POST | `/api/movimientos` | sesión | Register movement. Body `{id_lote, tipo, cantidad, motivo}` where `tipo ∈ {entrada,salida,ajuste,merma}`. `id_empleado` from session |
 | GET | `/api/clientes` | sesión | List clients ordered by name |
 | POST | `/api/clientes` | sesión | Create client. Body `{nombre, documento, telefono, direccion}`. `documento` unique; `nombre` ≤ 100, `documento`/`telefono` ≤ 20 |
+| PATCH | `/api/clientes/:id` | sesión | Edit client `{nombre?, documento?, telefono?, direccion?}`; `409` on duplicate documento |
+| DELETE | `/api/clientes/:id` | sesión | Delete client only if it has no `pedido` rows; `409` otherwise |
 | GET | `/api/pedidos` | sesión | Order history with cliente/empleado/detalle/producto/factura joins, ordered by fecha_pedido desc (max 200) |
 | POST | `/api/pedidos` | sesión | Create order. Body `{id_cliente, fecha_entrega, items:[{id_producto, cantidad, precio_unitario}]}`. Discounts inventory FIFO from valid lots, creates salida movements + detalle + factura |
 | PATCH | `/api/pedidos/:id/estado` | sesión | Change pending order to `entregado` or `cancelado`. Cancelling restores lot inventory and product stock |

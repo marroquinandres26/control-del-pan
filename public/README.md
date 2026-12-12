@@ -18,7 +18,7 @@ Las páginas de `public/` no funcionan abriéndolas como archivo: necesitan el s
 | `inventario.html` | Ver KPIs, alertas de vencimiento y lotes; buscar y filtrar productos; **crear producto**; **editar nombre, precio y descripción**; **eliminar productos sin lotes ni pedidos**; consultar el estado por vencimiento de cada producto |
 | `lote.html` | Registrar un lote de producción: genera el movimiento de entrada y suma stock |
 | `movimiento.html` | Registrar entradas, salidas, mermas y ajustes por lote, y revisar el historial |
-| `pedido.html` | Registrar clientes, armar pedidos de varias líneas, ver el resumen en vivo, entregar o cancelar |
+| `pedido.html` | Registrar clientes (crear, editar y eliminar), armar pedidos de varias líneas, ver el resumen en vivo, entregar o cancelar |
 | `empleado.html` | Registrar empleados con contraseña cifrada |
 
 ## Estado inicial

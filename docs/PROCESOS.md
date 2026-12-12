@@ -250,9 +250,27 @@ La respuesta incluye `stock_anterior`, `stock_nuevo`, `disponible_lote_anterior`
 
 Las validaciones de longitud existen para no filtrar errores de PostgreSQL como `500`: el usuario recibe un `400` con el campo que debe corregir.
 
-### 5.3 Uso
+### 5.3 Edición
 
-`GET /api/clientes` alimenta el selector de la página de pedidos. Al registrar un cliente desde `pedido.html`, este aparece en la lista y queda seleccionado.
+`PATCH /api/clientes/:id` con `{ nombre?, documento?, telefono?, direccion? }`. Solo actualiza los campos enviados, con las mismas reglas del alta (documento único incluido) y `404` si el cliente no existe.
+
+En `pedido.html`, cada cliente de la lista **Clientes registrados** tiene **Editar**: carga sus datos en el formulario, cambia el botón a “Guardar cambios” y ofrece “Cancelar edición”.
+
+### 5.4 Eliminación
+
+`DELETE /api/clientes/:id` solo borra clientes **sin pedidos**:
+
+| Caso | Resultado |
+|---|---|
+| Cliente inexistente | `404` |
+| Tiene pedidos registrados | `409` |
+| Sin pedidos | `200` |
+
+La restricción protege el historial: eliminar el cliente dejaría pedidos y facturas sin comprador. En la interfaz, **Eliminar** pide confirmación con el nombre.
+
+### 5.5 Uso
+
+`GET /api/clientes` alimenta el selector de la página de pedidos y la lista de gestión. Al registrar un cliente desde `pedido.html`, este aparece en la lista y queda seleccionado.
 
 ---
 
@@ -494,6 +512,8 @@ En el panel, la columna **Acciones** incluye **Eliminar**, que pide confirmació
 | POST | `/api/movimientos` | Sí | `{id_lote, tipo, cantidad, motivo}` | `201` |
 | GET | `/api/clientes` | Sí | — | `200 []` |
 | POST | `/api/clientes` | Sí | `{nombre, documento, telefono, direccion}` | `201` |
+| PATCH | `/api/clientes/:id` | Sí | `{nombre?, documento?, telefono?, direccion?}` | `200`; `404` si no existe; `409` si el documento ya existe |
+| DELETE | `/api/clientes/:id` | Sí | — | `200`; `404` si no existe; `409` si tiene pedidos |
 | GET | `/api/pedidos` | Sí | — | `200` (máx. 200) |
 | POST | `/api/pedidos` | Sí | `{id_cliente, fecha_entrega, items[]}` | `201` |
 | PATCH | `/api/pedidos/:id/estado` | Sí | `{estado}` | `200` |
@@ -603,6 +623,7 @@ Cada proceso descrito aquí corresponde a una versión del `CHANGELOG.md`:
 | Documentación de cierre y recorrido desde cero | v0.1.15 |
 | Suite de pruebas E2E | v0.1.16 |
 | Eliminación segura de productos | v0.1.17 |
+| Edición y eliminación de clientes | v0.1.18 |
 
 ---
 
@@ -629,6 +650,5 @@ Reglas que conviene recordar durante el recorrido:
 
 ### 14.1 Qué no se puede hacer todavía
 
-- Editar o eliminar clientes.
 - Editar un pedido ya creado (solo entregarlo o cancelarlo).
 - Exportar datos ni consultar reportes.

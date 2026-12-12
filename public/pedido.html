@@ -63,14 +63,20 @@
   </div>
 
   <form class="card" id="form-cliente" novalidate>
-   <h2>Registrar cliente</h2>
+   <h2 id="titulo-cliente">Registrar cliente</h2>
    <div id="ok-cliente" class="alert" role="status" hidden><b class="ic" aria-hidden="true">✓</b><p><strong>Cliente registrado.</strong> Ya aparece en la lista.</p></div>
    <div id="error-cliente" class="alert" role="alert" hidden><b class="ic" aria-hidden="true">!</b><p><strong>No se guardó el cliente.</strong></p></div>
    <div class="field" data-field="nombre"><label for="cn">Nombre o razón social *</label><input id="cn" autocomplete="organization" maxlength="100"><p class="msg" role="alert"></p></div>
    <div class="field" data-field="documento"><label for="cd">Documento / NIT *</label><input id="cd" inputmode="numeric" maxlength="20"><p class="msg" role="alert"></p></div>
    <div class="field" data-field="telefono"><label for="ct">Teléfono *</label><input id="ct" inputmode="tel" maxlength="20"><p class="msg" role="alert"></p></div>
    <div class="field" data-field="direccion"><label for="cdir">Dirección</label><input id="cdir" autocomplete="street-address"><p class="msg" role="alert"></p></div>
-   <div class="actions"><button class="btn sec" type="submit">Guardar cliente</button></div>
+   <div class="actions"><button class="btn sec" type="button" id="cancelar-cliente" hidden>Cancelar edición</button><button class="btn sec" type="submit">Guardar cliente</button></div>
+
+   <div class="clientes-lista" aria-labelledby="lc">
+    <h3 id="lc" class="lbl">Clientes registrados</h3>
+    <p class="hint" id="sin-clientes">Aún no hay clientes registrados.</p>
+    <ul class="clientes" id="lista-clientes"></ul>
+   </div>
   </form>
  </aside>
 </div>
@@ -98,6 +104,11 @@
   var cli = document.getElementById('cli');
   var fe = document.getElementById('fe');
   var lineasEl = document.getElementById('lineas');
+  var formCliente = document.getElementById('form-cliente');
+  var listaClientes = document.getElementById('lista-clientes');
+  var tituloCliente = document.getElementById('titulo-cliente');
+  var btnCancelarCliente = document.getElementById('cancelar-cliente');
+  var clienteEditando = null;
 
   function esc(s){
     return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){
@@ -204,6 +215,60 @@
       cli.appendChild(o);
     });
     if(prev && cli.querySelector('option[value="' + prev + '"]')) cli.value = prev;
+    renderListaClientes();
+  }
+
+  function renderListaClientes(){
+    if(!listaClientes) return;
+    listaClientes.innerHTML = '';
+    var sin = document.getElementById('sin-clientes');
+    if(sin) sin.hidden = clientes.length > 0;
+
+    clientes.forEach(function(c){
+      var li = document.createElement('li');
+      li.innerHTML = '<div class="r"><b>' + esc(c.nombre) + '</b>' +
+        '<div class="acciones-pedido">' +
+          '<button class="btn sec" type="button" data-editar-cliente="' + c.id_cliente + '">Editar</button>' +
+          '<button class="btn danger" type="button" data-eliminar-cliente="' + c.id_cliente + '">Eliminar</button>' +
+        '</div></div>' +
+        '<p class="datos">' + esc(c.documento) + ' · ' + esc(c.telefono) + (c.direccion ? ' · ' + esc(c.direccion) : '') + '</p>';
+      listaClientes.appendChild(li);
+    });
+  }
+
+  function limpiarErroresCliente(){
+    ['nombre', 'documento', 'telefono', 'direccion'].forEach(function(campo){
+      var f = formCliente.querySelector('[data-field="' + campo + '"]');
+      if(f) setErr(f, false, '');
+    });
+  }
+
+  function iniciarEdicionCliente(id){
+    var c = clientes.filter(function(x){ return x.id_cliente === id; })[0];
+    if(!c) return;
+    clienteEditando = id;
+    document.getElementById('cn').value = c.nombre || '';
+    document.getElementById('cd').value = c.documento || '';
+    document.getElementById('ct').value = c.telefono || '';
+    document.getElementById('cdir').value = c.direccion || '';
+    if(tituloCliente) tituloCliente.textContent = 'Editar cliente';
+    var submit = formCliente.querySelector('button[type="submit"]');
+    if(submit) submit.textContent = 'Guardar cambios';
+    if(btnCancelarCliente) btnCancelarCliente.hidden = false;
+    limpiarErroresCliente();
+    document.getElementById('error-cliente').hidden = true;
+    document.getElementById('ok-cliente').hidden = true;
+    document.getElementById('cn').focus();
+  }
+
+  function cancelarEdicionCliente(){
+    clienteEditando = null;
+    formCliente.reset();
+    limpiarErroresCliente();
+    if(tituloCliente) tituloCliente.textContent = 'Registrar cliente';
+    var submit = formCliente.querySelector('button[type="submit"]');
+    if(submit) submit.textContent = 'Guardar cliente';
+    if(btnCancelarCliente) btnCancelarCliente.hidden = true;
   }
 
   function renderProductosSelect(sel, seleccionado){
@@ -588,12 +653,25 @@
     var btn = form.querySelector('button[type="submit"]');
     if(btn){ btn.disabled = true; btn.textContent = 'Guardando…'; }
 
-    window.api('/clientes', { method: 'POST', body: body })
-      .then(function(nuevo){
-        if(okCli) okCli.hidden = false;
-        form.reset();
+    var editando = clienteEditando;
+    var ruta = editando ? '/clientes/' + editando : '/clientes';
+    var metodo = editando ? 'PATCH' : 'POST';
+
+    window.api(ruta, { method: metodo, body: body })
+      .then(function(guardado){
+        if(editando){
+          cancelarEdicionCliente();
+          if(okCli){
+            var p = okCli.querySelector('p');
+            if(p) p.innerHTML = '<strong>Cliente actualizado.</strong> Los cambios ya se ven en la lista.';
+            okCli.hidden = false;
+          }
+        } else {
+          if(okCli) okCli.hidden = false;
+          form.reset();
+        }
         return cargarCatalogos().then(function(){
-          if(nuevo && nuevo.id_cliente) cli.value = nuevo.id_cliente;
+          if(!editando && guardado && guardado.id_cliente) cli.value = guardado.id_cliente;
           actualizarResumen();
         });
       })
@@ -605,9 +683,57 @@
         }
       })
       .finally(function(){
-        if(btn){ btn.disabled = false; btn.textContent = 'Guardar cliente'; }
+        if(btn){ btn.disabled = false; btn.textContent = clienteEditando ? 'Guardar cambios' : 'Guardar cliente'; }
       });
   });
+
+  if(btnCancelarCliente){
+    btnCancelarCliente.addEventListener('click', function(){
+      cancelarEdicionCliente();
+      document.getElementById('error-cliente').hidden = true;
+      document.getElementById('ok-cliente').hidden = true;
+    });
+  }
+
+  if(listaClientes){
+    listaClientes.addEventListener('click', function(e){
+      var editar = e.target.closest ? e.target.closest('[data-editar-cliente]') : null;
+      if(editar){
+        iniciarEdicionCliente(Number(editar.getAttribute('data-editar-cliente')));
+        return;
+      }
+
+      var eliminar = e.target.closest ? e.target.closest('[data-eliminar-cliente]') : null;
+      if(!eliminar) return;
+
+      var id = Number(eliminar.getAttribute('data-eliminar-cliente'));
+      var c = clientes.filter(function(x){ return x.id_cliente === id; })[0];
+      var nombre = c ? c.nombre : 'este cliente';
+      if(!window.confirm('¿Eliminar el cliente "' + nombre + '"? Esta acción no se puede deshacer.')) return;
+
+      eliminar.disabled = true;
+      window.api('/clientes/' + id, { method: 'DELETE' })
+        .then(function(){
+          if(clienteEditando === id) cancelarEdicionCliente();
+          var okCli = document.getElementById('ok-cliente');
+          if(okCli){
+            var p = okCli.querySelector('p');
+            if(p) p.innerHTML = '<strong>Cliente eliminado:</strong> ' + esc(nombre) + '.';
+            okCli.hidden = false;
+          }
+          return cargarCatalogos();
+        })
+        .catch(function(ex){
+          var err = document.getElementById('error-cliente');
+          if(err){
+            err.hidden = false;
+            var p = err.querySelector('p');
+            if(p) p.innerHTML = '<strong>No se pudo eliminar el cliente.</strong> ' + esc(ex.message || '');
+          }
+        })
+        .then(function(){ eliminar.disabled = false; });
+    });
+  }
 
   function cargarHistorial(){
     return window.api('/pedidos').then(function(data){

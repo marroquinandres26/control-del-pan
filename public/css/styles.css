@@ -65,6 +65,11 @@ input::placeholder{color:var(--cafe);opacity:.7}
 .lots{list-style:none;margin:0;padding:0;display:grid;gap:.75rem}
 .lots li{border:2px solid var(--cafe);border-radius:var(--r);padding:.75rem 1rem}
 .lots .r{display:flex;justify-content:space-between;gap:.5rem}
+.clientes-lista{margin-top:1.25rem;border-top:2px solid var(--cafe);padding-top:.75rem}
+.clientes{list-style:none;margin:0;padding:0;display:grid;gap:.5rem;max-height:280px;overflow:auto}
+.clientes li{border:2px solid var(--cafe);border-radius:var(--r);padding:.5rem .75rem}
+.clientes .r{display:flex;justify-content:space-between;gap:.5rem;align-items:center;flex-wrap:wrap}
+.clientes .datos{font-size:var(--fs-sm);margin:.25rem 0 0}
 dialog{width:min(94vw,520px);border:2px solid var(--cafe);border-radius:var(--r);padding:1.25rem;background:var(--crema);color:var(--cafe)}
 dialog::backdrop{background:rgba(0,0,0,.5)}
 dialog h2{margin-top:0}

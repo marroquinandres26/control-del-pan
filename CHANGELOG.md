@@ -617,11 +617,32 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 
 ---
 
+## [v0.1.18] — 2026-12-12 — Edición y eliminación de clientes
+
+### [Agregado]
+- **`PATCH /api/clientes/:id`** — edita `nombre`, `documento`, `telefono` y `direccion` con las mismas validaciones del alta (documento único incluido); `404` si no existe.
+- **`DELETE /api/clientes/:id`** — elimina clientes **sin pedidos**; responde `409` si tiene pedidos registrados, `404` si no existe.
+- **`public/pedido.html`** — lista **Clientes registrados** con **Editar** y **Eliminar**:
+  - Editar carga los datos en el formulario y cambia el botón a “Guardar cambios”, con “Cancelar edición”.
+  - Eliminar pide confirmación con el nombre del cliente.
+- **`public/css/styles.css`** — estilos de la lista de clientes.
+
+### [Modificado]
+- **`tests/e2e.js`** — nueve pruebas nuevas de clientes: `PATCH` sin sesión, actualización, documento vacío, inexistente, documento duplicado; `DELETE` sin sesión, inexistente, sin pedidos y bloqueo con pedidos.
+
+### [Validación realizada]
+- `npm test` → **59/59 pruebas correctas**; la base queda con los mismos conteos (3 productos, 0 lotes, 0 movimientos, 0 pedidos, 0 clientes).
+- `/pedido.html` → `200` con lista de clientes, botones Editar/Eliminar y estilos cargados.
+- Scripts inline de las cuatro páginas compilan sin errores.
+
+---
+
 ## [v0.2.0] — 2026-12-11 — Próximos pasos (actualizado)
 
 ### [Estado del sistema]
 - Autenticación con sesión, guard de páginas y `requireAuth` en toda la API.
 - Catálogo de productos con alta, edición y eliminación segura (bloqueada si tiene lotes o pedidos).
+- Clientes con alta, edición y eliminación (bloqueada si tienen pedidos).
 - Lotes con movimiento de entrada y disponible calculado desde movimientos.
 - Movimientos auditables por lote (`entrada`, `salida`, `merma`, `ajuste`).
 - Clientes y pedidos con FIFO por vencimiento, factura, entrega y cancelación con reposición.
@@ -632,7 +653,7 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 
 ### [Pendiente] — Prioridad alta
 - [ ] Pruebas unitarias con Jest + Supertest para las rutas (la suite E2E ya cubre el flujo completo contra la base real).
-- [ ] Edición y eliminación de clientes (hoy solo se crean y se listan).
+- [ ] Edición de pedidos ya creados (hoy solo se entregan o cancelan).
 - [ ] Decidir y alinear la duración de la sesión (código 8 h vs documento 15 min).
 
 ### [Pendiente] — Prioridad media
@@ -670,6 +691,7 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 | 2026-12-11 | Andres | **Suite E2E** con `npm test`: 46 pruebas iniciales contra servidor y base reales, con limpieza | `tests/e2e.js`, `package.json` | ✅ Hecho |
 | 2026-12-11 | Andres | **Eliminación de productos** (`DELETE /api/productos/:id`) con bloqueo por dependencias y botón en el panel | `server.js`, `public/inventario.html`, `public/css/styles.css` | ✅ Hecho |
 | 2026-12-11 | Andres | Suite ampliada a **50 pruebas** y documentación de eliminación | `tests/e2e.js`, `docs/PROCESOS.md`, `CHANGELOG.md` | ✅ Hecho |
+| 2026-12-12 | Andres | **Clientes editables y eliminables** (`PATCH`/`DELETE /api/clientes/:id`) con lista de gestión en `pedido.html` y 9 pruebas nuevas | `server.js`, `public/pedido.html`, `public/css/styles.css`, `tests/e2e.js` | ✅ Hecho |
 | — | — | *(Pendiente)* Pruebas unitarias con Jest + Supertest | `tests/` | ⏳ Pendiente |
 | — | — | *(Pendiente)* Límite de intentos de login y duración de sesión definitiva | `server.js` | ⏳ Pendiente |
 | — | — | *(Pendiente)* Commit y subida de los cambios | Git | ⏳ Pendiente |
@@ -718,6 +740,7 @@ Cada vez que realicen un cambio en el proyecto, agreguen una entrada nueva **al 
 - [x] **`POST /api/lotes` registra lote + movimiento de entrada + stock**
 - [x] **`GET/POST /api/movimientos` con historial y compensación**
 - [x] **`GET/POST /api/clientes`**
+- [x] **`PATCH/DELETE /api/clientes/:id`** con documento único y bloqueo por pedidos
 - [x] **`GET/POST /api/pedidos` con FIFO, factura y detalle**
 - [x] **`PATCH /api/pedidos/:id/estado` entrega o cancela (con reposición)**
 - [x] **`POST /api/empleados` con contraseña cifrada**

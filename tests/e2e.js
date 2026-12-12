@@ -366,6 +366,66 @@ async function ejecutarPruebas() {
     assert(res.status === 409, "estado " + res.status);
   });
 
+  await prueba("PATCH /api/clientes/:id sin sesión responde 401", async () => {
+    const res = await api("/api/clientes/" + clienteId, { method: "PATCH", body: { telefono: "3000000000" }, cookie: null });
+    assert(res.status === 401, "estado " + res.status);
+  });
+
+  await prueba("PATCH /api/clientes/:id actualiza el teléfono", async () => {
+    const res = await api("/api/clientes/" + clienteId, { method: "PATCH", body: { telefono: "3009998877" } });
+    assert(res.status === 200, "estado " + res.status);
+    assert(res.data.telefono === "3009998877", "teléfono " + res.data.telefono);
+  });
+
+  await prueba("PATCH /api/clientes/:id rechaza documento vacío", async () => {
+    const res = await api("/api/clientes/" + clienteId, { method: "PATCH", body: { documento: "   " } });
+    assert(res.status === 400, "estado " + res.status);
+  });
+
+  await prueba("PATCH /api/clientes/:id inexistente responde 404", async () => {
+    const res = await api("/api/clientes/999999999", { method: "PATCH", body: { telefono: "3000000000" } });
+    assert(res.status === 404, "estado " + res.status);
+  });
+
+  await prueba("PATCH /api/clientes/:id rechaza documento duplicado", async () => {
+    const doc = String(Date.now()).slice(-9) + "9";
+    const alta = await api("/api/clientes", {
+      method: "POST",
+      body: { nombre: "Temporal " + MARCA, documento: doc, telefono: "3001112233" }
+    });
+    assert(alta.status === 201, "alta: estado " + alta.status);
+    creados.clientes.push(alta.data.id_cliente);
+
+    const res = await api("/api/clientes/" + clienteId, { method: "PATCH", body: { documento: doc } });
+    assert(res.status === 409, "estado " + res.status);
+  });
+
+  await prueba("DELETE /api/clientes/:id sin sesión responde 401", async () => {
+    const res = await api("/api/clientes/" + clienteId, { method: "DELETE", cookie: null });
+    assert(res.status === 401, "estado " + res.status);
+  });
+
+  await prueba("DELETE /api/clientes/:id inexistente responde 404", async () => {
+    const res = await api("/api/clientes/999999999", { method: "DELETE" });
+    assert(res.status === 404, "estado " + res.status);
+  });
+
+  await prueba("DELETE /api/clientes/:id elimina un cliente sin pedidos", async () => {
+    const alta = await api("/api/clientes", {
+      method: "POST",
+      body: { nombre: "Desechable " + MARCA, documento: String(Date.now()).slice(-8) + "77", telefono: "3005556677" }
+    });
+    assert(alta.status === 201, "alta: estado " + alta.status);
+    const id = alta.data.id_cliente;
+    creados.clientes.push(id);
+
+    const del = await api("/api/clientes/" + id, { method: "DELETE" });
+    assert(del.status === 200, "estado " + del.status);
+
+    const lista = await api("/api/clientes");
+    assert(!(lista.data || []).some(function (c) { return c.id_cliente === id; }), "el cliente sigue en la lista");
+  });
+
   // ---------- Pedidos ----------
   await prueba("POST /api/pedidos rechaza fecha de entrega pasada", async () => {
     const res = await api("/api/pedidos", {
@@ -432,6 +492,12 @@ async function ejecutarPruebas() {
     const lotes = await api("/api/lotes");
     const lote = (lotes.data || []).filter(function (l) { return l.id_lote === loteId; })[0];
     assert(Number(lote.disponible) === 4, "disponible " + lote.disponible);
+  });
+
+  await prueba("DELETE /api/clientes/:id bloquea clientes con pedidos", async () => {
+    const res = await api("/api/clientes/" + clienteId, { method: "DELETE" });
+    assert(res.status === 409, "estado " + res.status);
+    assert(/pedido/i.test(res.data.mensaje || ""), "mensaje sin referencia a pedidos");
   });
 
   await prueba("PATCH /api/pedidos/:id/estado rechaza estado inválido", async () => {
