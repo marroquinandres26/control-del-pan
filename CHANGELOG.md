@@ -637,6 +637,34 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 
 ---
 
+## [v0.1.19] — 2026-12-12 — Edición/eliminación de pedidos, sesión de 1 h y bloqueo de login
+
+### [Agregado]
+- **`PATCH /api/pedidos/:id`** — edita un pedido **pendiente** (cliente, fecha de entrega y líneas):
+  - Repone el inventario de la versión anterior con movimientos de entrada.
+  - Marca las salidas anteriores como `Pedido #<id> (anulado) · …` para que no se cuenten dos veces.
+  - Descuenta la nueva versión con FIFO, actualiza detalle, factura y stock.
+  - `404` si no existe, `409` si no está pendiente, `400` con las mismas validaciones del alta.
+  - Si falla a mitad de camino, compensa y deja el pedido como estaba.
+- **`DELETE /api/pedidos/:id`** — elimina un pedido **pendiente**, repone el inventario en sus lotes con movimientos de entrada y borra factura, detalle y pedido. `409` para entregados o cancelados (se conservan como historial).
+- **`public/pedido.html`** — en cada pedido pendiente: **Editar** (carga cliente, fecha y productos en el formulario, muestra “Editando pedido”, botón “Guardar cambios” y “Cancelar edición”) y **Eliminar** (con confirmación). El formulario distingue alta (`POST`) de edición (`PATCH`).
+- **Límite de intentos de login** — tras **3 intentos fallidos** para el mismo correo desde la misma IP, el acceso se bloquea **15 minutos** y responde `429` con los minutos restantes. El contador se limpia al iniciar sesión correctamente. Se guarda en memoria del proceso (no requiere tabla).
+- **Sesión de 1 hora por inactividad** — `maxAge` pasa de 8 h a 1 h con `rolling: true`: cada petición renueva la cookie y una sesión sin actividad vuelve al inicio de sesión.
+
+### [Modificado]
+- **`server.js`** — validación de pedidos y planificación FIFO extraídas a `validarPedido()` y `planificarPedido()` para que alta y edición compartan reglas.
+- **`tests/e2e.js`** — 15 pruebas nuevas: bloqueo tras 3 intentos (`429`), cookie de 1 h, edición de pedido (sin sesión, inexistente, no pendiente, cambio de cantidad/precio/fecha, auditoría, compensación, cliente inexistente) y eliminación (sin sesión, inexistente, entregado, pendiente con reposición, cancelación tras edición).
+
+### [Corregido]
+- **Compensación de la edición** — al restaurar el detalle anterior se quita `id_detalle` para que la base asigne un id nuevo (la columna es identidad); antes la reinserción fallaba en silencio y el pedido quedaba sin líneas. Se agregó una prueba que verifica que un error posterior no toca detalle ni factura.
+
+### [Validación realizada]
+- `npm test` → **74/74 pruebas correctas**; la base queda con los mismos conteos (3 productos, 0 lotes, 0 movimientos, 0 pedidos, 0 clientes).
+- `/pedido.html` → `200` con aviso de edición, botón “Cancelar edición” y acciones Editar/Eliminar en el historial.
+- Scripts inline de las cinco páginas compilan sin errores.
+
+---
+
 ## [v0.2.0] — 2026-12-11 — Próximos pasos (actualizado)
 
 ### [Estado del sistema]
@@ -646,19 +674,18 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 - Lotes con movimiento de entrada y disponible calculado desde movimientos.
 - Movimientos auditables por lote (`entrada`, `salida`, `merma`, `ajuste`).
 - Clientes y pedidos con FIFO por vencimiento, factura, entrega y cancelación con reposición.
+- Pedidos pendientes editables y eliminables con recálculo de inventario.
+- Login con límite de 3 intentos fallidos (bloqueo de 15 min) y sesión de 1 h por inactividad.
 - Panel con KPIs, alertas de vencimiento, estado por producto y aviso de desfase.
 - Empleados con contraseña cifrada.
-- Suite E2E de **50 pruebas** ejecutable con `npm test`, con datos temporales y limpieza automática.
+- Suite E2E de **74 pruebas** ejecutable con `npm test`, con datos temporales y limpieza automática.
 - Inventario reiniciado: 0 lotes y 0 movimientos. Catálogo: 3 productos a 7200 COP con stock 0.
 
 ### [Pendiente] — Prioridad alta
 - [ ] Pruebas unitarias con Jest + Supertest para las rutas (la suite E2E ya cubre el flujo completo contra la base real).
-- [ ] Edición de pedidos ya creados (hoy solo se entregan o cancelan).
-- [ ] Decidir y alinear la duración de la sesión (código 8 h vs documento 15 min).
+- [ ] Nombre de categoría en la API o en el panel si se vuelven a usar categorías (hoy todo va a "General").
 
 ### [Pendiente] — Prioridad media
-- [ ] Límite de intentos de login (3 intentos con bloqueo temporal), como pide el requisito.
-- [ ] Nombre de categoría en la API o en el panel si se vuelven a usar categorías (hoy todo va a "General").
 - [ ] Filtros y paginación del lado del servidor para lotes, movimientos y pedidos.
 - [ ] Exportar inventario y pedidos a CSV.
 
@@ -692,8 +719,9 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 | 2026-12-11 | Andres | **Eliminación de productos** (`DELETE /api/productos/:id`) con bloqueo por dependencias y botón en el panel | `server.js`, `public/inventario.html`, `public/css/styles.css` | ✅ Hecho |
 | 2026-12-11 | Andres | Suite ampliada a **50 pruebas** y documentación de eliminación | `tests/e2e.js`, `docs/PROCESOS.md`, `CHANGELOG.md` | ✅ Hecho |
 | 2026-12-12 | Andres | **Clientes editables y eliminables** (`PATCH`/`DELETE /api/clientes/:id`) con lista de gestión en `pedido.html` y 9 pruebas nuevas | `server.js`, `public/pedido.html`, `public/css/styles.css`, `tests/e2e.js` | ✅ Hecho |
+| 2026-12-12 | Andres | **Pedidos editables y eliminables** (`PATCH`/`DELETE /api/pedidos/:id`) con recálculo FIFO, auditoría y 13 pruebas nuevas | `server.js`, `public/pedido.html`, `tests/e2e.js` | ✅ Hecho |
+| 2026-12-12 | Andres | **Sesión de 1 h por inactividad** (`rolling`) y **bloqueo de login tras 3 intentos** (15 min, `429`), con 2 pruebas nuevas | `server.js`, `tests/e2e.js` | ✅ Hecho |
 | — | — | *(Pendiente)* Pruebas unitarias con Jest + Supertest | `tests/` | ⏳ Pendiente |
-| — | — | *(Pendiente)* Límite de intentos de login y duración de sesión definitiva | `server.js` | ⏳ Pendiente |
 | — | — | *(Pendiente)* Commit y subida de los cambios | Git | ⏳ Pendiente |
 
 ---
@@ -742,12 +770,13 @@ Cada vez que realicen un cambio en el proyecto, agreguen una entrada nueva **al 
 - [x] **`GET/POST /api/clientes`**
 - [x] **`PATCH/DELETE /api/clientes/:id`** con documento único y bloqueo por pedidos
 - [x] **`GET/POST /api/pedidos` con FIFO, factura y detalle**
+- [x] **`PATCH/DELETE /api/pedidos/:id`** edita o elimina pendientes con recálculo de inventario
 - [x] **`PATCH /api/pedidos/:id/estado` entrega o cancela (con reposición)**
 - [x] **`POST /api/empleados` con contraseña cifrada**
 - [x] Frontend: `inventario.html` con KPIs, alertas, lotes, productos, alta y edición
 - [x] **Frontend: `lote.html` registra lote → `POST /api/lotes`**
 - [x] **Frontend: `movimiento.html` usa `POST /api/movimientos` (auditado)**
-- [x] **Frontend: `pedido.html` con resumen en vivo, alta de cliente y acciones de estado**
+- [x] **Frontend: `pedido.html` con resumen en vivo, alta/edición de cliente, pedidos editables y acciones de estado**
 - [x] **Frontend: `empleado.html` → `POST /api/empleados`**
 - [x] Variables de entorno en `.env` (no commiteado): `SUPABASE_URL`, `SUPABASE_KEY`, `SESSION_SECRET`, `PORT`
 - [x] Tablas `producto`, `categoria`, `lote`, `movimiento`, `cliente`, `pedido`, `detalle_pedido`, `factura`, `empleado`, `cargo`
@@ -755,10 +784,10 @@ Cada vez que realicen un cambio en el proyecto, agreguen una entrada nueva **al 
 - [x] **`POST /api/login` valida credenciales reales (bcrypt)**
 - [x] **`POST /api/logout` cierra sesión**
 - [x] **Páginas internas y API protegidas sin sesión (401 / redirect)**
+- [x] **Sesión de 1 h por inactividad y bloqueo de login tras 3 intentos**
 - [x] Documentación en `CHANGELOG.md`, `docs/PROCESOS.md` y `public/README.md`
-- [x] Pruebas E2E con `npm test` (50 pruebas, datos temporales y limpieza)
+- [x] Pruebas E2E con `npm test` (74 pruebas, datos temporales y limpieza)
 - [ ] Pruebas unitarias con Jest + Supertest
-- [ ] Límite de intentos de login
 - [ ] Commit y subida al repositorio (`git add .` + `git commit`)
 
 ---

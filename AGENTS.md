@@ -3,7 +3,7 @@
 ## Project Overview
 Express + Supabase inventory system for a burger bun distributor. Serves static frontend from `public/` and REST API under `/api/`.
 
-## Current State (2026-12-11)
+## Current State (2026-12-12)
 - Inventory reset: 0 lotes, 0 movimientos, 0 pedidos, 0 clientes. All products have `stock: 0`.
 - Catalog seeded with 3 products at `precio: 7200` COP: Hamburguesa Artesanal (23), Hamburguesa Brioche (24), Hamburguesa Ajonjolí Negro (25).
 - Products can be created and edited from `inventario.html` (name, description, price). Stock only changes through lotes and movements.
@@ -97,19 +97,21 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 | DELETE | `/api/clientes/:id` | sesión | Delete client only if it has no `pedido` rows; `409` otherwise |
 | GET | `/api/pedidos` | sesión | Order history with cliente/empleado/detalle/producto/factura joins, ordered by fecha_pedido desc (max 200) |
 | POST | `/api/pedidos` | sesión | Create order. Body `{id_cliente, fecha_entrega, items:[{id_producto, cantidad, precio_unitario}]}`. Discounts inventory FIFO from valid lots, creates salida movements + detalle + factura |
+| PATCH | `/api/pedidos/:id` | sesión | Edit a `pendiente` order (same body as POST). Restores previous allocation, marks old salidas `(anulado)`, reallocates FIFO and updates detail/factura; compensates on failure |
+| DELETE | `/api/pedidos/:id` | sesión | Delete a `pendiente` order: restores lot inventory and stock, removes factura/detalle/pedido. `409` for entregado/cancelado |
 | PATCH | `/api/pedidos/:id/estado` | sesión | Change pending order to `entregado` or `cancelado`. Cancelling restores lot inventory and product stock |
 | POST | `/api/empleados` | sesión | Create employee with bcrypt password. Body `{nombres, apellidos, cedula, fecha_nacimiento, correo, cargo|id_cargo, clave}` |
 
-**Error format**: `{ "mensaje": "..." }` with status 400 (client), 401 (no auth), 404 (not found), 409 (conflict), or 500 (server).
+**Error format**: `{ "mensaje": "..." }` with status 400 (client), 401 (no auth), 404 (not found), 409 (conflict), 429 (too many login attempts), or 500 (server).
 
-**Auth**: `express-session` + cookie `connect.sid` (httpOnly, 8h). `requireAuth` guards API; page guard redirects protected `.html` to `/index.html`. Session user stored in `req.session.user`.
+**Auth**: `express-session` + cookie `connect.sid` (httpOnly, 1 h rolling). Login blocks for 15 min after 3 failed attempts (`429`). `requireAuth` guards API; page guard redirects protected `.html` to `/index.html`. Session user stored in `req.session.user`.
 
 ## Frontend (static, served from `public/`)
 - `index.html` — **login real** → POST `/api/login` (redirects to `inventario.html` only on success)
 - `inventario.html` — panel real: KPIs de lotes vigentes, alerta de vencimientos (≤ 3 días), aviso de desfase stock vs lotes, listado de lotes con estado, tabla de productos con filtros, **estado de vencimiento por producto** (Vigente / Por vencer / Vencido / Sin lotes) y sección **Nuevo producto** (`POST /api/productos`, stock inicial 0)
 - `lote.html` — **register lote with full traceability** → POST `/api/lotes` (loads products from GET `/api/productos`, auto-generates lote number, validates dates)
 - `movimiento.html` — **real movements**: loads lotes from GET `/api/lotes`, posts to POST `/api/movimientos`, shows stock + lot available and the movement history
-- `pedido.html` — **real orders**: loads clients/products/lotes, multi-line order, live summary card, FIFO lot discount, factura, history with estado actions
+- `pedido.html` — **real orders**: loads clients/products/lotes, multi-line order, live summary card, FIFO lot discount, factura, edit/delete pending orders, history with estado actions
 - `empleado.html` — **register employee with password** → POST `/api/empleados`
 - `js/app.js` — shared: `window.api(path, opts)` helper (redirects to login on 401 except `/login`), form validation (`data-rules`), accessible menu, `[data-logout]` handler
 
@@ -122,7 +124,7 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 - **Middleware order matters**: session → page guard → `express.json()` → `express.static()` → routes.
 - **Stock logic**: `entrada` adds, `salida`/`merma` subtracts (blocks if negative), `ajuste` sets absolute.
 - **Movements ledger**: `POST /api/movimientos` updates `producto.stock` **and** inserts into `movimiento` (with compensation if the insert fails). `POST /api/lotes` also inserts an `entrada` movement (`Producción del lote ...`). Lot availability is rebuilt from movements (`calcularDisponible`): entrada +, salida/merma −, ajuste = absolute. Legacy lotes without history fall back to `lote.cantidad`.
-- **Orders**: `POST /api/pedidos` sells only from **valid lots** (`fecha_vencimiento >= today`) using FIFO by expiration. Each allocation creates a `salida` movement (`Pedido #<id> · <cliente>`), updates `producto.stock`, writes `detalle_pedido` and `factura`, and compensates on failure. `PATCH /api/pedidos/:id/estado` only accepts `entregado`/`cancelado` from `pendiente`; cancelling finds the order's salida movements by that motivo prefix and creates matching `entrada` movements to restore lot availability and stock.
+- **Orders**: `POST /api/pedidos` sells only from **valid lots** (`fecha_vencimiento >= today`) using FIFO by expiration. Each allocation creates a `salida` movement (`Pedido #<id> · <cliente>`), updates `producto.stock`, writes `detalle_pedido` and `factura`, and compensates on failure. `PATCH /api/pedidos/:id` edits a pending order by restoring its active salidas (entradas `Edición del pedido #<id>`), marking them `(anulado)` and reallocating; `DELETE /api/pedidos/:id` reverses and removes a pending order. `PATCH /api/pedidos/:id/estado` only accepts `entregado`/`cancelado` from `pendiente`; cancelling finds the order's active salida movements by that motivo prefix and creates matching `entrada` movements to restore lot availability and stock.
 - **Legacy endpoint**: `PATCH /api/productos/:id/stock` still exists but does **not** write a movement. `movimiento.html` no longer uses it; prefer `POST /api/movimientos` for auditable changes.
 
 ## Common Gotchas

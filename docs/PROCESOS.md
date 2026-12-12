@@ -74,7 +74,7 @@ index.html
   → Supabase: empleado por correo (ilike, maybeSingle)
   → bcrypt.compare(clave, password_hash)
   → req.session.user = { id_empleado, nombres, apellidos, correo, id_cargo }
-  → Set-Cookie connect.sid (httpOnly, sameSite=lax, 8 h)
+  → Set-Cookie connect.sid (httpOnly, sameSite=lax, 1 h renovable)
   → redirección a inventario.html
 ```
 
@@ -85,6 +85,7 @@ index.html
 | Falta correo o clave | `400` “Correo y contraseña son obligatorios.” |
 | Correo inexistente o sin `password_hash` | `401` “Correo o contraseña incorrectos.” |
 | Contraseña incorrecta | `401` “Correo o contraseña incorrectos.” |
+| 3 intentos fallidos seguidos | `429` “Demasiados intentos fallidos. Intente de nuevo en N minuto(s).” |
 | Credenciales válidas | `200 { usuario }` + cookie de sesión |
 
 El mensaje de error es **genérico** a propósito: no revela si el correo existe (evita enumeración de usuarios).
@@ -105,9 +106,10 @@ El mensaje de error es **genérico** a propósito: no revela si el correo existe
 
 ### 2.6 Decisiones y deuda
 
-- La sesión dura **8 horas** (`maxAge`). El documento de requisitos menciona 15 minutos; si se adopta ese valor hay que cambiar `server.js` o ajustar el requisito.
+- La sesión dura **1 hora de inactividad** (`maxAge` + `rolling: true`): cada petición renueva la cookie y una sesión inactiva vuelve al login.
+- **Límite de intentos:** 3 fallos para el mismo correo + IP bloquean 15 minutos (`429`). El contador vive en memoria del proceso y se limpia al iniciar sesión correctamente.
+- El bloqueo en memoria se reinicia al reiniciar el servidor. Si se necesita persistencia entre reinicios, habría que moverlo a una tabla o a un almacén compartido.
 - El `SESSION_SECRET` debe existir en `.env`; el valor de respaldo del código es solo para desarrollo.
-- No hay límite de intentos fallidos ni bloqueo temporal (el documento menciona 3 intentos).
 
 ---
 
@@ -361,6 +363,35 @@ Si falla la inserción o la actualización de stock, se eliminan las entradas cr
 
 > **Dependencia:** la cancelación se apoya en el prefijo del motivo. Cambiar el formato del motivo rompe la reposición; si se modifica, hay que actualizar ambos lugares.
 
+### 6.9 Edición
+
+`PATCH /api/pedidos/:id` con `{ id_cliente, fecha_entrega, items }`, mismas validaciones del alta. Solo se permiten pedidos **pendientes** (`409` en otro estado) y el pedido debe existir (`404`).
+
+La edición se trata como una **nueva versión**:
+
+1. Se guardan detalle y factura anteriores para poder compensar.
+2. Se repone el inventario de la versión anterior: movimientos `entrada` con motivo `Edición del pedido #<id>` y stock sumado.
+3. Las salidas anteriores se renombran a `Pedido #<id> (anulado) · <cliente>`, así una cancelación posterior solo repone la versión vigente.
+4. Se planifica la nueva versión con la disponibilidad ya repuesta (FIFO por vencimiento).
+5. Se reemplaza `detalle_pedido`, se actualizan cliente y fecha, se crean las nuevas salidas y se ajusta `producto.stock`.
+6. Se actualiza el total de `factura`.
+
+Si algo falla, se eliminan los movimientos nuevos, se restauran los motivos de las salidas anuladas, se recuperan detalle, factura y datos del pedido, y se devuelven los stocks a su valor inicial. Al reinsertar detalle y factura se omite su clave primaria para que la base asigne ids nuevos.
+
+En `pedido.html`, **Editar** carga cliente, fecha y líneas en el formulario, muestra el aviso “Editando pedido” y cambia el botón a “Guardar cambios”. La disponibilidad que se muestra incluye lo reservado por ese mismo pedido.
+
+### 6.10 Eliminación
+
+`DELETE /api/pedidos/:id` solo elimina pedidos **pendientes** (`409` si está entregado o cancelado; `404` si no existe):
+
+1. Busca las salidas vigentes por el prefijo `Pedido #<id> · `.
+2. Inserta entradas con motivo `Eliminación del pedido #<id>` y repone el stock.
+3. Borra factura, detalle y pedido.
+
+Los movimientos quedan en el historial para auditar la salida y su reposición. Los pedidos entregados o cancelados se conservan como historial comercial.
+
+En la interfaz, **Eliminar** pide confirmación y avisa que el inventario se repone.
+
 ---
 
 ## 7. Proceso: panel de inventario y alertas
@@ -516,6 +547,8 @@ En el panel, la columna **Acciones** incluye **Eliminar**, que pide confirmació
 | DELETE | `/api/clientes/:id` | Sí | — | `200`; `404` si no existe; `409` si tiene pedidos |
 | GET | `/api/pedidos` | Sí | — | `200` (máx. 200) |
 | POST | `/api/pedidos` | Sí | `{id_cliente, fecha_entrega, items[]}` | `201` |
+| PATCH | `/api/pedidos/:id` | Sí | `{id_cliente, fecha_entrega, items[]}` | `200`; `404` si no existe; `409` si no está pendiente |
+| DELETE | `/api/pedidos/:id` | Sí | — | `200`; `404` si no existe; `409` si no está pendiente |
 | PATCH | `/api/pedidos/:id/estado` | Sí | `{estado}` | `200` |
 | POST | `/api/empleados` | Sí | `{nombres, apellidos, cedula, fecha_nacimiento, correo, clave, cargo}` | `201` |
 
@@ -547,11 +580,9 @@ El desfase anterior (`stock: 47` vs. lotes `0`) se cerró al vaciar lotes y movi
 
 | Tema | Detalle |
 |---|---|
-| Pruebas automatizadas | No hay Jest + Supertest |
-| Duración de sesión | Código 8 h vs documento 15 min |
-| Intentos de login | No hay límite ni bloqueo |
+| Pruebas automatizadas | No hay Jest + Supertest (la suite E2E cubre 74 casos) |
+| Bloqueo de login | En memoria del proceso: se reinicia con el servidor |
 | Endpoint legado | `PATCH /api/productos/:id/stock` no genera movimiento |
-| Eliminar productos | No hay `DELETE`; un producto con lotes o pedidos no se puede borrar en cascada |
 | CSRF | No hay token anti-CSRF (cookie `sameSite=lax`) |
 
 ---
@@ -561,7 +592,7 @@ El desfase anterior (`stock: 47` vs. lotes `0`) se cerró al vaciar lotes y movi
 Pruebas automatizadas de extremo a extremo (servidor arriba):
 
 ```bash
-npm test        # 50 pruebas: sesión, catálogo, lotes, movimientos, clientes, pedidos y empleados
+npm test        # 74 pruebas: sesión, catálogo, lotes, movimientos, clientes, pedidos y empleados
 ```
 
 La suite crea datos temporales `E2E-<timestamp>`, limpia la base al terminar y compara los conteos iniciales con los finales. También admite `BASE_URL`, `E2E_CORREO` y `E2E_CLAVE` como variables de entorno.
@@ -624,6 +655,7 @@ Cada proceso descrito aquí corresponde a una versión del `CHANGELOG.md`:
 | Suite de pruebas E2E | v0.1.16 |
 | Eliminación segura de productos | v0.1.17 |
 | Edición y eliminación de clientes | v0.1.18 |
+| Edición/eliminación de pedidos, sesión de 1 h y bloqueo de login | v0.1.19 |
 
 ---
 
@@ -645,10 +677,11 @@ Reglas que conviene recordar durante el recorrido:
 
 - Un pedido **solo** consume lotes vigentes con unidades; si el producto tiene stock pero no lotes, la venta se rechaza.
 - El precio se propone desde el producto, pero puede cambiarse por línea.
-- Cancelar un pedido repone inventario con movimientos `entrada` cuyo motivo empieza por `Pedido #<id> · `.
+- Editar un pedido pendiente repone la versión anterior y descuenta la nueva; sus salidas anteriores quedan marcadas `(anulado)`.
+- Cancelar un pedido repone inventario con movimientos `entrada` cuyo motivo es `Cancelación del pedido #<id>`.
+- Eliminar un pedido pendiente repone el inventario y lo retira del historial; los entregados y cancelados se conservan.
 - El panel compara `producto.stock` con la suma de sus lotes; si difieren, muestra una advertencia.
 
 ### 14.1 Qué no se puede hacer todavía
 
-- Editar un pedido ya creado (solo entregarlo o cancelarlo).
 - Exportar datos ni consultar reportes.

@@ -23,6 +23,7 @@
 
 <div class="two">
  <form class="card" id="form-pedido" novalidate>
+  <div id="aviso-edicion" class="alert" role="status" hidden><b class="ic" aria-hidden="true">✎</b><p><strong>Editando pedido.</strong> Ajusta los datos y guarda los cambios; el inventario se recalcula.</p></div>
   <div class="field" data-field="cliente">
    <label for="cli">Cliente (restaurante) *</label>
    <select id="cli"><option value="">Cargando…</option></select>
@@ -43,7 +44,8 @@
   </fieldset>
 
   <div class="actions">
-   <a class="btn sec" href="inventario.html">Cancelar</a>
+   <button class="btn sec" type="button" id="cancelar-edicion-pedido" hidden>Cancelar edición</button>
+   <a class="btn sec" href="inventario.html">Salir</a>
    <button class="btn pri" type="submit">Confirmar pedido</button>
   </div>
  </form>
@@ -109,6 +111,10 @@
   var tituloCliente = document.getElementById('titulo-cliente');
   var btnCancelarCliente = document.getElementById('cancelar-cliente');
   var clienteEditando = null;
+  var pedidos = [];
+  var pedidoEditando = null;
+  var avisoEdicion = document.getElementById('aviso-edicion');
+  var btnCancelarEdicionPedido = document.getElementById('cancelar-edicion-pedido');
 
   function esc(s){
     return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){
@@ -293,6 +299,18 @@
     }
   }
 
+  function disponibleParaLinea(idProducto){
+    var info = dispProducto[idProducto] || { disponible: 0 };
+    var disp = Number(info.disponible || 0);
+    if(pedidoEditando){
+      var actual = pedidos.filter(function(x){ return x.id_pedido === pedidoEditando; })[0];
+      (actual && actual.detalle_pedido || []).forEach(function(d){
+        if(Number(d.id_producto) === Number(idProducto)) disp += Number(d.cantidad || 0);
+      });
+    }
+    return disp;
+  }
+
   function actualizarLinea(linea){
     var sel = linea.querySelector('.lp-prod');
     var cant = linea.querySelector('.lp-cant');
@@ -305,10 +323,10 @@
       hint.textContent = 'Seleccione un producto para ver su disponibilidad.';
       cant.removeAttribute('max');
     } else {
-      var info = dispProducto[p.id_producto] || { disponible: 0 };
-      var disp = Number(info.disponible || 0);
+      var disp = disponibleParaLinea(p.id_producto);
       var stock = Number(p.stock || 0);
-      hint.textContent = 'Disponible en lotes vigentes: ' + disp + ' und · stock total: ' + stock + ' und.';
+      hint.textContent = 'Disponible en lotes vigentes: ' + disp + ' und · stock total: ' + stock + ' und.' +
+        (pedidoEditando ? ' Incluye lo reservado por este pedido.' : '');
       cant.max = String(disp);
     }
 
@@ -346,7 +364,7 @@
       : 'Aún no has agregado productos.';
   }
 
-  function crearLinea(){
+  function crearLinea(datos){
     var linea = document.createElement('div');
     linea.className = 'linea';
     linea.setAttribute('data-linea', '');
@@ -429,7 +447,11 @@
     linea.appendChild(quitar);
     lineasEl.appendChild(linea);
 
-    renderProductosSelect(sel, '');
+    renderProductosSelect(sel, datos && datos.id_producto);
+    if(datos){
+      cant.value = datos.cantidad != null ? String(datos.cantidad) : '';
+      precio.value = datos.precio_unitario != null ? String(datos.precio_unitario) : '';
+    }
     actualizarLinea(linea);
 
     sel.addEventListener('change', function(){
@@ -529,8 +551,7 @@
         setErr(fCant, true, 'Cantidad entera mayor a 0.');
         ok = false; first = first || cant;
       } else {
-        var info = dispProducto[sel.value] || { disponible: 0 };
-        var disp = Number(info.disponible || 0);
+        var disp = disponibleParaLinea(sel.value);
         if(Number(cant.value) > disp){
           setErr(fCant, true, 'Solo hay ' + disp + ' und disponibles.');
           ok = false; first = first || cant;
@@ -575,9 +596,12 @@
 
     var form = this;
     var btn = form.querySelector('button[type="submit"]');
-    if(btn){ btn.disabled = true; btn.textContent = 'Guardando…'; }
+    var editando = pedidoEditando;
+    var ruta = editando ? '/pedidos/' + editando : '/pedidos';
+    var metodo = editando ? 'PATCH' : 'POST';
+    if(btn){ btn.disabled = true; btn.textContent = editando ? 'Guardando cambios…' : 'Guardando…'; }
 
-    window.api('/pedidos', { method: 'POST', body: body })
+    window.api(ruta, { method: metodo, body: body })
       .then(function(resp){
         var r = resp.resumen || {};
         var lotesTxt = (r.asignaciones || []).map(function(a){
@@ -586,10 +610,13 @@
           }).join(', ') + ')';
         }).join(' · ');
 
-        mostrarOk('<strong>Pedido #' + esc(resp.pedido.id_pedido) + ' registrado.</strong> ' +
-          esc(r.unidades || 0) + ' und · ' + esc(fmtMoney(r.total || 0)) + '. ' +
+        var titulo = editando
+          ? '<strong>Pedido #' + esc(resp.pedido.id_pedido) + ' actualizado.</strong> '
+          : '<strong>Pedido #' + esc(resp.pedido.id_pedido) + ' registrado.</strong> ';
+        mostrarOk(titulo + esc(r.unidades || 0) + ' und · ' + esc(fmtMoney(r.total || 0)) + '. ' +
           (lotesTxt ? 'Inventario descontado: ' + esc(lotesTxt) + '.' : ''));
 
+        if(editando) cancelarEdicionPedido(false);
         fe.value = '';
         lineasEl.innerHTML = '';
         crearLinea();
@@ -598,10 +625,11 @@
         cargarHistorial();
       })
       .catch(function(err){
-        mostrarError(err.message || 'Error al registrar el pedido.');
+        mostrarError(err.message || (editando ? 'Error al actualizar el pedido.' : 'Error al registrar el pedido.'),
+          editando ? 'El pedido no se actualizó.' : 'El pedido no se guardó.');
       })
       .finally(function(){
-        if(btn){ btn.disabled = false; btn.textContent = 'Confirmar pedido'; }
+        if(btn){ btn.disabled = false; btn.textContent = pedidoEditando ? 'Guardar cambios' : 'Confirmar pedido'; }
       });
   });
 
@@ -735,9 +763,61 @@
     });
   }
 
+  function iniciarEdicionPedido(id){
+    var p = pedidos.filter(function(x){ return x.id_pedido === id; })[0];
+    if(!p || p.estado !== 'pendiente') return;
+
+    pedidoEditando = id;
+    cli.value = String(p.id_cliente);
+    fe.value = String(p.fecha_entrega || '').slice(0, 10);
+    lineasEl.innerHTML = '';
+
+    var detalles = p.detalle_pedido || [];
+    if(!detalles.length){
+      crearLinea();
+    } else {
+      detalles.forEach(function(d){
+        crearLinea({
+          id_producto: d.id_producto,
+          cantidad: d.cantidad,
+          precio_unitario: d.precio_unitario
+        });
+      });
+    }
+
+    if(avisoEdicion){
+      var msg = avisoEdicion.querySelector('p');
+      if(msg) msg.innerHTML = '<strong>Editando pedido #' + esc(id) + '.</strong> Ajusta cliente, fecha o productos y pulsa “Guardar cambios”.';
+      avisoEdicion.hidden = false;
+    }
+    if(btnCancelarEdicionPedido) btnCancelarEdicionPedido.hidden = false;
+    var submit = document.querySelector('#form-pedido button[type="submit"]');
+    if(submit) submit.textContent = 'Guardar cambios';
+
+    document.getElementById('summary').hidden = true;
+    document.getElementById('ok').hidden = true;
+    actualizarResumen();
+    document.getElementById('form-pedido').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function cancelarEdicionPedido(limpiar){
+    pedidoEditando = null;
+    if(avisoEdicion) avisoEdicion.hidden = true;
+    if(btnCancelarEdicionPedido) btnCancelarEdicionPedido.hidden = true;
+    var submit = document.querySelector('#form-pedido button[type="submit"]');
+    if(submit) submit.textContent = 'Confirmar pedido';
+    if(limpiar !== false){
+      lineasEl.innerHTML = '';
+      crearLinea();
+      fe.value = '';
+      actualizarResumen();
+    }
+  }
+
   function cargarHistorial(){
     return window.api('/pedidos').then(function(data){
       data = data || [];
+      pedidos = data;
       var cuerpo = document.getElementById('cuerpo-pedidos');
       var lista = document.getElementById('lista-pedidos');
       var vacio = document.getElementById('sin-pedidos');
@@ -759,8 +839,10 @@
         var acciones = '';
         if(p.estado === 'pendiente'){
           acciones = '<div class="acciones-pedido">' +
+            '<button class="btn sec" type="button" data-editar-pedido="' + p.id_pedido + '">Editar</button>' +
             '<button class="btn sec" type="button" data-id="' + p.id_pedido + '" data-estado="entregado">Entregado</button>' +
             '<button class="btn sec" type="button" data-id="' + p.id_pedido + '" data-estado="cancelado">Cancelar</button>' +
+            '<button class="btn danger" type="button" data-eliminar-pedido="' + p.id_pedido + '">Eliminar</button>' +
             '</div>';
         } else {
           acciones = '<span class="hint">—</span>';
@@ -805,6 +887,7 @@
 
     window.api('/pedidos/' + id + '/estado', { method: 'PATCH', body: { estado: estado } })
       .then(function(){
+        if(pedidoEditando === Number(id)) cancelarEdicionPedido(true);
         mostrarOk('<strong>Pedido #' + esc(id) + ' marcado como ' + esc(estado) + '.</strong>' +
           (estado === 'cancelado' ? ' Inventario repuesto en sus lotes.' : ''));
         cargarCatalogos();
@@ -817,7 +900,49 @@
       });
   }
 
+  function eliminarPedido(id, btn){
+    var original = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '…';
+
+    window.api('/pedidos/' + id, { method: 'DELETE' })
+      .then(function(){
+        if(pedidoEditando === id) cancelarEdicionPedido(true);
+        mostrarOk('<strong>Pedido #' + esc(id) + ' eliminado.</strong> Inventario repuesto en sus lotes.');
+        cargarCatalogos();
+        cargarHistorial();
+      })
+      .catch(function(err){
+        mostrarError(err.message || 'No se pudo eliminar el pedido.', 'No se pudo eliminar el pedido.');
+        btn.disabled = false;
+        btn.textContent = original;
+      });
+  }
+
+  if(btnCancelarEdicionPedido){
+    btnCancelarEdicionPedido.addEventListener('click', function(){
+      cancelarEdicionPedido(true);
+      document.getElementById('summary').hidden = true;
+      document.getElementById('ok').hidden = true;
+      cargarCatalogos();
+    });
+  }
+
   document.addEventListener('click', function(e){
+    var editar = e.target.closest ? e.target.closest('[data-editar-pedido]') : null;
+    if(editar){
+      iniciarEdicionPedido(Number(editar.getAttribute('data-editar-pedido')));
+      return;
+    }
+
+    var eliminar = e.target.closest ? e.target.closest('[data-eliminar-pedido]') : null;
+    if(eliminar){
+      var idEliminar = eliminar.getAttribute('data-eliminar-pedido');
+      if(!confirm('¿Eliminar el pedido #' + idEliminar + '? Se repondrá el inventario de sus lotes y la acción no se puede deshacer.')) return;
+      eliminarPedido(idEliminar, eliminar);
+      return;
+    }
+
     var btn = e.target.closest('button[data-estado]');
     if(!btn) return;
     var id = btn.getAttribute('data-id');

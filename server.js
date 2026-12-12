@@ -13,18 +13,63 @@ const supabase = createClient(
   process.env.SUPABASE_KEY
 );
 
-// Sesión: cookie httpOnly. El secreto se configura por entorno.
+// Sesión: cookie httpOnly con 1 hora de inactividad. `rolling` renueva la
+// cookie en cada petición, así que una sesión sin actividad expira a la hora
+// y el usuario vuelve al inicio de sesión.
+const SESION_MAX_MS = 60 * 60 * 1000; // 1 hora
 app.use(session({
   secret: process.env.SESSION_SECRET || "control-del-pan-dev-secret-cambiar",
   resave: false,
   saveUninitialized: false,
+  rolling: true,
   cookie: {
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",
-    maxAge: 8 * 60 * 60 * 1000 // 8 horas
+    maxAge: SESION_MAX_MS
   }
 }));
+
+/**
+ * Control de intentos fallidos de inicio de sesión.
+ *
+ * Tras 3 intentos fallidos para el mismo correo desde la misma IP, el acceso
+ * queda bloqueado 15 minutos. Es memoria del proceso: se reinicia con el
+ * servidor y no requiere una tabla nueva.
+ */
+const INTENTOS_MAXIMOS = 3;
+const BLOQUEO_MS = 15 * 60 * 1000; // 15 minutos
+const intentosLogin = new Map();
+
+function claveIntentoLogin(req, correo) {
+  return `${String(correo || "").trim().toLowerCase()}|${req.ip}`;
+}
+
+/** Devuelve el registro si la clave está bloqueada; limpia bloqueos vencidos. */
+function bloqueoVigente(clave) {
+  const reg = intentosLogin.get(clave);
+  if (!reg) return null;
+  if (!reg.bloqueadoHasta) return null;
+  if (reg.bloqueadoHasta > Date.now()) return reg;
+  intentosLogin.delete(clave);
+  return null;
+}
+
+/** Suma un intento fallido y bloquea al alcanzar el máximo. */
+function registrarIntentoFallido(clave) {
+  const reg = intentosLogin.get(clave) || { fallos: 0, bloqueadoHasta: 0 };
+  reg.fallos += 1;
+  if (reg.fallos >= INTENTOS_MAXIMOS) {
+    reg.bloqueadoHasta = Date.now() + BLOQUEO_MS;
+  }
+  intentosLogin.set(clave, reg);
+  return reg;
+}
+
+/** Limpia el contador cuando el acceso es correcto. */
+function limpiarIntentos(clave) {
+  intentosLogin.delete(clave);
+}
 
 /** Exige sesión iniciada para endpoints de API. */
 function requireAuth(req, res, next) {
@@ -148,9 +193,18 @@ app.get("/api/salud", (req, res) => {
 /** Iniciar sesión con correo y contraseña */
 app.post("/api/login", async (req, res) => {
   try {
-    const { correo, clave } = req.body;
+    const { correo, clave } = req.body || {};
     if (!correo || !clave) {
       return res.status(400).json({ mensaje: "Correo y contraseña son obligatorios." });
+    }
+
+    const claveIntento = claveIntentoLogin(req, correo);
+    const bloqueo = bloqueoVigente(claveIntento);
+    if (bloqueo) {
+      const minutos = Math.max(1, Math.ceil((bloqueo.bloqueadoHasta - Date.now()) / 60000));
+      return res.status(429).json({
+        mensaje: `Demasiados intentos fallidos. Intente de nuevo en ${minutos} minuto(s).`
+      });
     }
 
     const { data: emp, error } = await supabase
@@ -162,13 +216,17 @@ app.post("/api/login", async (req, res) => {
 
     // Mensaje genérico: no revelar si el correo existe.
     if (!emp || !emp.password_hash) {
+      registrarIntentoFallido(claveIntento);
       return res.status(401).json({ mensaje: "Correo o contraseña incorrectos." });
     }
 
     const okPass = await bcrypt.compare(String(clave), emp.password_hash);
     if (!okPass) {
+      registrarIntentoFallido(claveIntento);
       return res.status(401).json({ mensaje: "Correo o contraseña incorrectos." });
     }
+
+    limpiarIntentos(claveIntento);
 
     req.session.user = {
       id_empleado: emp.id_empleado,
@@ -858,6 +916,141 @@ app.delete("/api/clientes/:id", requireAuth, async (req, res) => {
   }
 });
 
+/** Error con estado HTTP para responder tras compensar una operación. */
+class ErrorNegocio extends Error {
+  constructor(estado, mensaje) {
+    super(mensaje);
+    this.estado = estado;
+  }
+}
+
+/**
+ * Copia filas quitando su clave primaria, para reinsertarlas y que la base
+ * asigne un id nuevo al compensar una operación.
+ */
+function sinClave(rows, campo) {
+  return (rows || []).map(fila => {
+    const copia = { ...fila };
+    delete copia[campo];
+    return copia;
+  });
+}
+
+/**
+ * Valida y normaliza el cuerpo de un pedido (alta o edición).
+ * Devuelve `{ error: { estado, mensaje } }` o `{ clienteId, fecha_entrega, lineas }`.
+ */
+function validarPedido(body) {
+  const { id_cliente, fecha_entrega, items } = body || {};
+
+  if (!id_cliente || !Number.isInteger(Number(id_cliente)) || Number(id_cliente) <= 0) {
+    return { error: { estado: 400, mensaje: "Debe seleccionar un cliente válido." } };
+  }
+  if (!fecha_entrega || !/^\d{4}-\d{2}-\d{2}$/.test(String(fecha_entrega))) {
+    return { error: { estado: 400, mensaje: "La fecha de entrega no es válida." } };
+  }
+  if (fecha_entrega < hoyISO()) {
+    return { error: { estado: 400, mensaje: "La fecha de entrega no puede ser anterior a hoy." } };
+  }
+  if (!Array.isArray(items) || items.length === 0) {
+    return { error: { estado: 400, mensaje: "Agregue al menos un producto al pedido." } };
+  }
+
+  const vistos = new Set();
+  const lineas = [];
+  for (const item of items) {
+    const idProducto = Number(item.id_producto);
+    const cant = Number(item.cantidad);
+    if (!Number.isInteger(idProducto) || idProducto <= 0) {
+      return { error: { estado: 400, mensaje: "Cada línea debe tener un producto válido." } };
+    }
+    if (vistos.has(idProducto)) {
+      return { error: { estado: 400, mensaje: "Un producto no puede repetirse en el mismo pedido." } };
+    }
+    vistos.add(idProducto);
+    if (!Number.isInteger(cant) || cant <= 0) {
+      return { error: { estado: 400, mensaje: "Cada cantidad debe ser un entero mayor a 0." } };
+    }
+    const precio = item.precio_unitario != null ? Number(item.precio_unitario) : null;
+    if (precio != null && (!Number.isFinite(precio) || precio < 0)) {
+      return { error: { estado: 400, mensaje: "El precio unitario debe ser un número mayor o igual a 0." } };
+    }
+    lineas.push({ id_producto: idProducto, cantidad: cant, precio_unitario: precio });
+  }
+
+  return { clienteId: Number(id_cliente), fecha_entrega: String(fecha_entrega), lineas };
+}
+
+/**
+ * Resuelve producto, precio y asignación FIFO por lote para cada línea.
+ * Debe llamarse cuando la disponibilidad de los lotes ya está actualizada.
+ */
+async function planificarPedido(lineas) {
+  const dispMap = await disponibilidadVendible();
+  const planes = [];
+
+  for (const linea of lineas) {
+    const { data: prod, error: errProd } = await supabase
+      .from("producto")
+      .select("id_producto, nombre, precio, stock")
+      .eq("id_producto", linea.id_producto)
+      .maybeSingle();
+    if (errProd) throw errProd;
+    if (!prod) {
+      return { error: { estado: 404, mensaje: `Producto ${linea.id_producto} no encontrado.` } };
+    }
+
+    const info = dispMap.get(prod.id_producto) || { disponible: 0, lotes: [] };
+    if (info.disponible < linea.cantidad) {
+      return {
+        error: {
+          estado: 400,
+          mensaje: `No hay existencias suficientes de ${prod.nombre}. Disponible: ${info.disponible} und.`
+        }
+      };
+    }
+    if (Number(prod.stock || 0) < linea.cantidad) {
+      return {
+        error: {
+          estado: 400,
+          mensaje: `Stock insuficiente de ${prod.nombre}. Disponible: ${Number(prod.stock || 0)} und.`
+        }
+      };
+    }
+
+    const precio = linea.precio_unitario != null
+      ? linea.precio_unitario
+      : Number(prod.precio || 0);
+
+    let restante = linea.cantidad;
+    const asignaciones = [];
+    for (const lote of info.lotes) {
+      if (restante <= 0) break;
+      const tomar = Math.min(restante, lote.disponible);
+      if (tomar > 0) {
+        asignaciones.push({
+          id_lote: lote.id_lote,
+          numero_lote: lote.numero_lote,
+          cantidad: tomar
+        });
+        restante -= tomar;
+      }
+    }
+    if (restante > 0) {
+      return { error: { estado: 400, mensaje: `No se pudo asignar inventario de ${prod.nombre}.` } };
+    }
+
+    planes.push({
+      producto: prod,
+      cantidad: linea.cantidad,
+      precio_unitario: Math.round(precio * 100) / 100,
+      asignaciones
+    });
+  }
+
+  return { planes };
+}
+
 /** Listar pedidos con cliente, empleado, detalle y factura */
 app.get("/api/pedidos", requireAuth, async (req, res) => {
   try {
@@ -925,43 +1118,11 @@ app.post("/api/pedidos", requireAuth, async (req, res) => {
   let pedidoId = null;
 
   try {
-    const { id_cliente, fecha_entrega, items } = req.body;
-
-    if (!id_cliente || !Number.isInteger(Number(id_cliente)) || Number(id_cliente) <= 0) {
-      return res.status(400).json({ mensaje: "Debe seleccionar un cliente válido." });
+    const validacion = validarPedido(req.body);
+    if (validacion.error) {
+      return res.status(validacion.error.estado).json({ mensaje: validacion.error.mensaje });
     }
-    if (!fecha_entrega || !/^\d{4}-\d{2}-\d{2}$/.test(String(fecha_entrega))) {
-      return res.status(400).json({ mensaje: "La fecha de entrega no es válida." });
-    }
-    if (fecha_entrega < hoyISO()) {
-      return res.status(400).json({ mensaje: "La fecha de entrega no puede ser anterior a hoy." });
-    }
-    if (!Array.isArray(items) || items.length === 0) {
-      return res.status(400).json({ mensaje: "Agregue al menos un producto al pedido." });
-    }
-
-    // Validar líneas y evitar productos repetidos.
-    const vistos = new Set();
-    const lineas = [];
-    for (const item of items) {
-      const idProducto = Number(item.id_producto);
-      const cant = Number(item.cantidad);
-      if (!Number.isInteger(idProducto) || idProducto <= 0) {
-        return res.status(400).json({ mensaje: "Cada línea debe tener un producto válido." });
-      }
-      if (vistos.has(idProducto)) {
-        return res.status(400).json({ mensaje: "Un producto no puede repetirse en el mismo pedido." });
-      }
-      vistos.add(idProducto);
-      if (!Number.isInteger(cant) || cant <= 0) {
-        return res.status(400).json({ mensaje: "Cada cantidad debe ser un entero mayor a 0." });
-      }
-      let precio = item.precio_unitario != null ? Number(item.precio_unitario) : null;
-      if (precio != null && (!Number.isFinite(precio) || precio < 0)) {
-        return res.status(400).json({ mensaje: "El precio unitario debe ser un número mayor o igual a 0." });
-      }
-      lineas.push({ id_producto: idProducto, cantidad: cant, precio_unitario: precio });
-    }
+    const { clienteId: id_cliente, fecha_entrega, lineas } = validacion;
 
     // Cliente
     const { data: cliente, error: errCli } = await supabase
@@ -974,63 +1135,12 @@ app.post("/api/pedidos", requireAuth, async (req, res) => {
       return res.status(404).json({ mensaje: "Cliente no encontrado." });
     }
 
-    // Disponibilidad por producto (solo lotes vigentes).
-    const dispMap = await disponibilidadVendible();
-
-    // Resolver producto, precio y asignación FIFO por lote.
-    const planes = [];
-    for (const linea of lineas) {
-      const { data: prod, error: errProd } = await supabase
-        .from("producto")
-        .select("id_producto, nombre, precio, stock")
-        .eq("id_producto", linea.id_producto)
-        .maybeSingle();
-      if (errProd) throw errProd;
-      if (!prod) {
-        return res.status(404).json({ mensaje: `Producto ${linea.id_producto} no encontrado.` });
-      }
-
-      const info = dispMap.get(prod.id_producto) || { disponible: 0, lotes: [] };
-      if (info.disponible < linea.cantidad) {
-        return res.status(400).json({
-          mensaje: `No hay existencias suficientes de ${prod.nombre}. Disponible: ${info.disponible} und.`
-        });
-      }
-      if (Number(prod.stock || 0) < linea.cantidad) {
-        return res.status(400).json({
-          mensaje: `Stock insuficiente de ${prod.nombre}. Disponible: ${Number(prod.stock || 0)} und.`
-        });
-      }
-
-      const precio = linea.precio_unitario != null
-        ? linea.precio_unitario
-        : Number(prod.precio || 0);
-
-      let restante = linea.cantidad;
-      const asignaciones = [];
-      for (const lote of info.lotes) {
-        if (restante <= 0) break;
-        const tomar = Math.min(restante, lote.disponible);
-        if (tomar > 0) {
-          asignaciones.push({
-            id_lote: lote.id_lote,
-            numero_lote: lote.numero_lote,
-            cantidad: tomar
-          });
-          restante -= tomar;
-        }
-      }
-      if (restante > 0) {
-        return res.status(400).json({ mensaje: `No se pudo asignar inventario de ${prod.nombre}.` });
-      }
-
-      planes.push({
-        producto: prod,
-        cantidad: linea.cantidad,
-        precio_unitario: Math.round(precio * 100) / 100,
-        asignaciones
-      });
+    // Disponibilidad por producto (solo lotes vigentes), precio y FIFO.
+    const plan = await planificarPedido(lineas);
+    if (plan.error) {
+      return res.status(plan.error.estado).json({ mensaje: plan.error.mensaje });
     }
+    const planes = plan.planes;
 
     // 1) Crear el pedido.
     const { data: pedido, error: errPed } = await supabase
@@ -1132,6 +1242,411 @@ app.post("/api/pedidos", requireAuth, async (req, res) => {
       // Compensación de mejor esfuerzo.
     }
     res.status(500).json({ mensaje: err.message });
+  }
+});
+
+/**
+ * Editar un pedido pendiente.
+ *
+ * La edición se trata como una nueva versión del pedido:
+ * 1. Repone el inventario de la versión anterior con movimientos de entrada.
+ * 2. Marca sus salidas como "(anulado)" para que no se vuelvan a contar.
+ * 3. Descuenta la nueva versión con FIFO y actualiza detalle, factura y stock.
+ *
+ * Una operación fallida se compensa y deja el pedido como estaba.
+ */
+app.patch("/api/pedidos/:id", requireAuth, async (req, res) => {
+  const { id } = req.params;
+  const movimientosCreados = [];
+  const stocksBase = new Map();
+  const salidasAnuladas = [];
+  let detalleAnterior = [];
+  let facturaAnterior = null;
+  let pedidoAnterior = null;
+  let mutado = false;
+
+  try {
+    const validacion = validarPedido(req.body);
+    if (validacion.error) {
+      throw new ErrorNegocio(validacion.error.estado, validacion.error.mensaje);
+    }
+    const { clienteId, fecha_entrega, lineas } = validacion;
+
+    const { data: pedido, error: errPed } = await supabase
+      .from("pedido")
+      .select("id_pedido, estado, id_cliente, fecha_entrega")
+      .eq("id_pedido", id)
+      .maybeSingle();
+    if (errPed) throw errPed;
+    if (!pedido) throw new ErrorNegocio(404, "Pedido no encontrado.");
+    if (pedido.estado !== "pendiente") {
+      throw new ErrorNegocio(409, `Solo se pueden editar pedidos pendientes. Este pedido está ${pedido.estado}.`);
+    }
+    pedidoAnterior = pedido;
+
+    const { data: cliente, error: errCli } = await supabase
+      .from("cliente")
+      .select("id_cliente, nombre, documento, telefono, direccion")
+      .eq("id_cliente", clienteId)
+      .maybeSingle();
+    if (errCli) throw errCli;
+    if (!cliente) throw new ErrorNegocio(404, "Cliente no encontrado.");
+
+    // Guardar la versión anterior para poder compensar.
+    const { data: det, error: errDet } = await supabase
+      .from("detalle_pedido")
+      .select("*")
+      .eq("id_pedido", id);
+    if (errDet) throw errDet;
+    detalleAnterior = det || [];
+
+    const { data: fac, error: errFac } = await supabase
+      .from("factura")
+      .select("*")
+      .eq("id_pedido", id)
+      .maybeSingle();
+    if (errFac) throw errFac;
+    facturaAnterior = fac || null;
+
+    // Reponer el inventario de la versión anterior.
+    const prefijo = `Pedido #${pedido.id_pedido} · `;
+    const { data: salidas, error: errSal } = await supabase
+      .from("movimiento")
+      .select("id_movimiento, cantidad, id_lote, motivo, lote:lote!id_lote (id_producto)")
+      .eq("tipo", "salida")
+      .like("motivo", prefijo + "%");
+    if (errSal) throw errSal;
+    if (!salidas || !salidas.length) {
+      throw new ErrorNegocio(409, "No se encontraron movimientos de inventario para este pedido; no se puede editar.");
+    }
+
+    const porProducto = new Map();
+    for (const s of salidas) {
+      const idProd = s.lote && s.lote.id_producto;
+      const cant = Number(s.cantidad || 0);
+      if (!idProd || cant <= 0) continue;
+      porProducto.set(idProd, (porProducto.get(idProd) || 0) + cant);
+    }
+    if (!porProducto.size) {
+      throw new ErrorNegocio(409, "No se pudieron reconstruir las unidades del pedido.");
+    }
+
+    for (const idProd of porProducto.keys()) {
+      const { data: prod, error } = await supabase
+        .from("producto")
+        .select("stock")
+        .eq("id_producto", idProd)
+        .single();
+      if (error) throw error;
+      stocksBase.set(idProd, Number(prod.stock || 0));
+    }
+    mutado = true;
+    for (const [idProd, cant] of porProducto) {
+      const { error } = await supabase
+        .from("producto")
+        .update({ stock: stocksBase.get(idProd) + cant })
+        .eq("id_producto", idProd);
+      if (error) throw error;
+    }
+
+    const { data: creadas, error: errEnt } = await supabase
+      .from("movimiento")
+      .insert(salidas.map(s => ({
+        tipo: "entrada",
+        cantidad: Number(s.cantidad),
+        motivo: `Edición del pedido #${pedido.id_pedido}`,
+        id_lote: s.id_lote,
+        id_empleado: req.session.user.id_empleado
+      })))
+      .select("id_movimiento");
+    if (errEnt) throw errEnt;
+    (creadas || []).forEach(m => movimientosCreados.push(m.id_movimiento));
+
+    for (const s of salidas) {
+      const nuevoMotivo = String(s.motivo || "").replace(
+        prefijo,
+        `Pedido #${pedido.id_pedido} (anulado) · `
+      );
+      const { error } = await supabase
+        .from("movimiento")
+        .update({ motivo: nuevoMotivo })
+        .eq("id_movimiento", s.id_movimiento);
+      if (error) throw error;
+      salidasAnuladas.push({ id_movimiento: s.id_movimiento, motivo: s.motivo });
+    }
+
+    // Planificar la nueva versión con la disponibilidad ya repuesta.
+    const plan = await planificarPedido(lineas);
+    if (plan.error) {
+      throw new ErrorNegocio(plan.error.estado, plan.error.mensaje);
+    }
+    const planes = plan.planes;
+
+    // Reemplazar el detalle y los datos del pedido.
+    const { error: errDelDet } = await supabase
+      .from("detalle_pedido")
+      .delete()
+      .eq("id_pedido", id);
+    if (errDelDet) throw errDelDet;
+
+    const { data: detalles, error: errDetNuevo } = await supabase
+      .from("detalle_pedido")
+      .insert(planes.map(p => ({
+        cantidad: p.cantidad,
+        precio_unitario: p.precio_unitario,
+        id_pedido: pedido.id_pedido,
+        id_producto: p.producto.id_producto
+      })))
+      .select();
+    if (errDetNuevo) throw errDetNuevo;
+
+    const { error: errUpdPed } = await supabase
+      .from("pedido")
+      .update({ fecha_entrega, id_cliente: clienteId })
+      .eq("id_pedido", id);
+    if (errUpdPed) throw errUpdPed;
+
+    for (const p of planes) {
+      for (const asig of p.asignaciones) {
+        const { data: mov, error } = await supabase
+          .from("movimiento")
+          .insert([{
+            tipo: "salida",
+            cantidad: asig.cantidad,
+            motivo: `Pedido #${pedido.id_pedido} · ${cliente.nombre}`,
+            id_lote: asig.id_lote,
+            id_empleado: req.session.user.id_empleado
+          }])
+          .select("id_movimiento")
+          .single();
+        if (error) throw error;
+        movimientosCreados.push(mov.id_movimiento);
+      }
+    }
+
+    for (const p of planes) {
+      const idProd = p.producto.id_producto;
+      if (!stocksBase.has(idProd)) {
+        stocksBase.set(idProd, Number(p.producto.stock || 0));
+      }
+      const { error } = await supabase
+        .from("producto")
+        .update({ stock: Number(p.producto.stock || 0) - p.cantidad })
+        .eq("id_producto", idProd);
+      if (error) throw error;
+    }
+
+    const total = Math.round(
+      planes.reduce((s, p) => s + p.cantidad * p.precio_unitario, 0) * 100
+    ) / 100;
+
+    if (facturaAnterior) {
+      const { error } = await supabase
+        .from("factura")
+        .update({ total })
+        .eq("id_factura", facturaAnterior.id_factura);
+      if (error) throw error;
+    } else {
+      const { error } = await supabase
+        .from("factura")
+        .insert([{ total, id_pedido: pedido.id_pedido }]);
+      if (error) throw error;
+    }
+
+    res.json({
+      pedido: {
+        ...pedido,
+        id_cliente: clienteId,
+        fecha_entrega,
+        cliente,
+        detalles,
+        factura: facturaAnterior
+          ? { ...facturaAnterior, total }
+          : { id_pedido: pedido.id_pedido, total }
+      },
+      resumen: {
+        unidades: planes.reduce((s, p) => s + p.cantidad, 0),
+        total,
+        asignaciones: planes.map(p => ({
+          producto: p.producto.nombre,
+          lotes: p.asignaciones
+        }))
+      }
+    });
+  } catch (err) {
+    // Compensación de mejor esfuerzo: dejar el pedido como estaba.
+    try {
+      if (movimientosCreados.length) {
+        await supabase.from("movimiento").delete().in("id_movimiento", movimientosCreados);
+      }
+      for (const s of salidasAnuladas) {
+        await supabase
+          .from("movimiento")
+          .update({ motivo: s.motivo })
+          .eq("id_movimiento", s.id_movimiento);
+      }
+      if (mutado && pedidoAnterior) {
+        await supabase.from("detalle_pedido").delete().eq("id_pedido", id);
+        if (detalleAnterior.length) {
+          await supabase
+            .from("detalle_pedido")
+            .insert(sinClave(detalleAnterior, "id_detalle"));
+        }
+        await supabase
+          .from("pedido")
+          .update({
+            id_cliente: pedidoAnterior.id_cliente,
+            fecha_entrega: pedidoAnterior.fecha_entrega,
+            estado: pedidoAnterior.estado
+          })
+          .eq("id_pedido", id);
+        if (facturaAnterior) {
+          await supabase
+            .from("factura")
+            .update({ total: facturaAnterior.total, fecha: facturaAnterior.fecha })
+            .eq("id_factura", facturaAnterior.id_factura);
+        } else {
+          await supabase.from("factura").delete().eq("id_pedido", id);
+        }
+      }
+      for (const [idProd, stock] of stocksBase) {
+        await supabase.from("producto").update({ stock }).eq("id_producto", idProd);
+      }
+    } catch (e) {
+      // Compensación de mejor esfuerzo.
+    }
+    res.status(err.estado || 500).json({ mensaje: err.message });
+  }
+});
+
+/**
+ * Eliminar un pedido pendiente.
+ * Repone el inventario en sus lotes con movimientos de entrada y borra
+ * factura, detalle y pedido. Los pedidos entregados o cancelados se conservan
+ * como historial.
+ */
+app.delete("/api/pedidos/:id", requireAuth, async (req, res) => {
+  const { id } = req.params;
+  const entradasCreadas = [];
+  const stocksOriginales = new Map();
+  let detalleAnterior = [];
+  let facturaAnterior = null;
+  let mutado = false;
+
+  try {
+    const { data: pedido, error: errPed } = await supabase
+      .from("pedido")
+      .select("id_pedido, estado, id_cliente, fecha_entrega")
+      .eq("id_pedido", id)
+      .maybeSingle();
+    if (errPed) throw errPed;
+    if (!pedido) throw new ErrorNegocio(404, "Pedido no encontrado.");
+    if (pedido.estado !== "pendiente") {
+      throw new ErrorNegocio(409, `Solo se pueden eliminar pedidos pendientes. Este pedido está ${pedido.estado}.`);
+    }
+
+    const { data: det, error: errDet } = await supabase
+      .from("detalle_pedido")
+      .select("*")
+      .eq("id_pedido", id);
+    if (errDet) throw errDet;
+    detalleAnterior = det || [];
+
+    const { data: fac, error: errFacAnt } = await supabase
+      .from("factura")
+      .select("*")
+      .eq("id_pedido", id)
+      .maybeSingle();
+    if (errFacAnt) throw errFacAnt;
+    facturaAnterior = fac || null;
+
+    const prefijo = `Pedido #${pedido.id_pedido} · `;
+    const { data: salidas, error: errSal } = await supabase
+      .from("movimiento")
+      .select("id_movimiento, cantidad, id_lote, lote:lote!id_lote (id_producto)")
+      .eq("tipo", "salida")
+      .like("motivo", prefijo + "%");
+    if (errSal) throw errSal;
+    if (!salidas || !salidas.length) {
+      throw new ErrorNegocio(409, "No se encontraron movimientos de inventario para este pedido; no se puede eliminar.");
+    }
+
+    const porProducto = new Map();
+    for (const s of salidas) {
+      const idProd = s.lote && s.lote.id_producto;
+      const cant = Number(s.cantidad || 0);
+      if (!idProd || cant <= 0) continue;
+      porProducto.set(idProd, (porProducto.get(idProd) || 0) + cant);
+    }
+    if (!porProducto.size) {
+      throw new ErrorNegocio(409, "No se pudieron reconstruir las unidades del pedido.");
+    }
+
+    for (const idProd of porProducto.keys()) {
+      const { data: prod, error } = await supabase
+        .from("producto")
+        .select("stock")
+        .eq("id_producto", idProd)
+        .single();
+      if (error) throw error;
+      stocksOriginales.set(idProd, Number(prod.stock || 0));
+    }
+    mutado = true;
+
+    const { data: creadas, error: errEnt } = await supabase
+      .from("movimiento")
+      .insert(salidas.map(s => ({
+        tipo: "entrada",
+        cantidad: Number(s.cantidad),
+        motivo: `Eliminación del pedido #${pedido.id_pedido}`,
+        id_lote: s.id_lote,
+        id_empleado: req.session.user.id_empleado
+      })))
+      .select("id_movimiento");
+    if (errEnt) throw errEnt;
+    (creadas || []).forEach(m => entradasCreadas.push(m.id_movimiento));
+
+    for (const [idProd, cant] of porProducto) {
+      const { error } = await supabase
+        .from("producto")
+        .update({ stock: stocksOriginales.get(idProd) + cant })
+        .eq("id_producto", idProd);
+      if (error) throw error;
+    }
+
+    const { error: errDelFac } = await supabase.from("factura").delete().eq("id_pedido", id);
+    if (errDelFac) throw errDelFac;
+    const { error: errDelDet } = await supabase.from("detalle_pedido").delete().eq("id_pedido", id);
+    if (errDelDet) throw errDelDet;
+    const { error: errDel } = await supabase.from("pedido").delete().eq("id_pedido", id);
+    if (errDel) throw errDel;
+
+    res.json({ mensaje: "Pedido eliminado.", pedido: { id_pedido: pedido.id_pedido } });
+  } catch (err) {
+    // Compensación de mejor esfuerzo si no se pudo completar la eliminación.
+    try {
+      if (entradasCreadas.length) {
+        await supabase.from("movimiento").delete().in("id_movimiento", entradasCreadas);
+      }
+      for (const [idProd, stock] of stocksOriginales) {
+        await supabase.from("producto").update({ stock }).eq("id_producto", idProd);
+      }
+      if (mutado) {
+        await supabase.from("detalle_pedido").delete().eq("id_pedido", id);
+        if (detalleAnterior.length) {
+          await supabase
+            .from("detalle_pedido")
+            .insert(sinClave(detalleAnterior, "id_detalle"));
+        }
+        await supabase.from("factura").delete().eq("id_pedido", id);
+        if (facturaAnterior) {
+          await supabase.from("factura").insert(sinClave([facturaAnterior], "id_factura")[0]);
+        }
+      }
+    } catch (e) {
+      // Compensación de mejor esfuerzo.
+    }
+    res.status(err.estado || 500).json({ mensaje: err.message });
   }
 });
 
