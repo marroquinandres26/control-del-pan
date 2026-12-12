@@ -3,6 +3,12 @@
 ## Project Overview
 Express + Supabase inventory system for a burger bun distributor. Serves static frontend from `public/` and REST API under `/api/`.
 
+## Current State (2026-12-11)
+- Inventory reset: 0 lotes, 0 movimientos, 0 pedidos, 0 clientes. All products have `stock: 0`.
+- Catalog seeded with 3 products at `precio: 7200` COP: Hamburguesa Artesanal (23), Hamburguesa Brioche (24), Hamburguesa Ajonjolí Negro (25).
+- Products can be created and edited from `inventario.html` (name, description, price). Stock only changes through lotes and movements.
+- See `docs/PROCESOS.md` §14 for the end-to-end walkthrough starting from an empty database.
+
 ## Key Commands
 ```bash
 npm install          # install deps (express, @supabase/supabase-js, dotenv)
@@ -77,6 +83,7 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 | GET | `/api/me` | sesión | Usuario actual (401 si no hay) |
 | GET | `/api/productos` | sesión | List all products |
 | POST | `/api/productos` | sesión | Create product with stock (auto-resolves/creates categoria "General") |
+| PATCH | `/api/productos/:id` | sesión | Edit product `{nombre?, descripcion?, precio?}`; validates lengths and `precio >= 0`; stock untouched |
 | PATCH | `/api/productos/:id/stock` | sesión | Update stock: `{cantidad, tipo}` where `tipo ∈ {entrada,salida,merma,ajuste}` |
 | GET | `/api/lotes` | sesión | List lotes with product join (`nombre`, `stock`) + computed `disponible`, ordered by created_at desc |
 | POST | `/api/lotes` | sesión | Register lote + entrada movement + update product stock. Body: `{numero_lote, id_producto, cantidad, fecha_produccion, fecha_vencimiento, observaciones}` |
@@ -95,7 +102,7 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 
 ## Frontend (static, served from `public/`)
 - `index.html` — **login real** → POST `/api/login` (redirects to `inventario.html` only on success)
-- `inventario.html` — panel real: KPIs de lotes vigentes, alerta de vencimientos (≤ 3 días), aviso de desfase stock vs lotes, listado de lotes con estado y tabla de productos con filtros (consume `GET /api/productos` y `GET /api/lotes`; el cálculo de vencimientos es del lado del cliente)
+- `inventario.html` — panel real: KPIs de lotes vigentes, alerta de vencimientos (≤ 3 días), aviso de desfase stock vs lotes, listado de lotes con estado, tabla de productos con filtros, **estado de vencimiento por producto** (Vigente / Por vencer / Vencido / Sin lotes) y sección **Nuevo producto** (`POST /api/productos`, stock inicial 0)
 - `lote.html` — **register lote with full traceability** → POST `/api/lotes` (loads products from GET `/api/productos`, auto-generates lote number, validates dates)
 - `movimiento.html` — **real movements**: loads lotes from GET `/api/lotes`, posts to POST `/api/movimientos`, shows stock + lot available and the movement history
 - `pedido.html` — **real orders**: loads clients/products/lotes, multi-line order, live summary card, FIFO lot discount, factura, history with estado actions

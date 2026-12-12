@@ -3,7 +3,7 @@
 Documentación de los procesos de negocio y técnicos implementados en el sistema de inventario de la Distribuidora de Pan de Hamburguesa.
 
 - **Última actualización:** 2026-12-11
-- **Alcance:** autenticación, lotes, movimientos, clientes, pedidos, panel de inventario y empleados.
+- **Alcance:** autenticación, catálogo de productos, lotes, movimientos, clientes, pedidos, panel de inventario y empleados.
 - **Fuente de verdad:** `server.js`, `public/*.html`, `public/js/app.js` y el esquema de Supabase descrito en `AGENTS.md`.
 - **Historial de cambios:** `CHANGELOG.md`.
 
@@ -399,13 +399,52 @@ Se muestran los lotes con unidades disponibles, ordenados por fecha de vencimien
 
 ---
 
-## 8. Proceso: registro de empleados
+## 8. Proceso: catálogo de productos
 
-### 8.1 Entrada
+### 8.1 Objetivo
+
+Mantener el catálogo (nombre, descripción y precio) separado del inventario: crear o editar un producto **no** mueve stock.
+
+### 8.2 Creación
+
+`POST /api/productos` con `{ nombre, descripcion, precio, id_categoria?, stock? }`.
+
+| Regla | Resultado |
+|---|---|
+| `nombre` obligatorio | `400` |
+| Categoría: usa `id_categoria`; si no, la primera existente; si no hay, crea `General` | — |
+| `precio` y `stock` por defecto `0` | `201` con el producto creado |
+
+Desde el panel, **Nuevo producto** envía siempre `stock: 0`: el inventario entra después registrando un lote, para no crear desfases.
+
+### 8.3 Edición
+
+`PATCH /api/productos/:id` con `{ nombre?, descripcion?, precio? }`. Solo actualiza los campos enviados y **nunca** modifica `stock`.
+
+| Regla | Resultado |
+|---|---|
+| Al menos un campo para actualizar | `400` |
+| `nombre` no vacío y ≤ 100 caracteres | `400` |
+| `descripcion` ≤ 200 caracteres | `400` |
+| `precio` numérico ≥ 0 | `400` |
+| Producto inexistente | `404` |
+
+En `inventario.html` la edición está en la columna **Acciones → Editar** (tabla y tarjetas móviles): abre un diálogo con nombre, precio y descripción, guarda con `PATCH` y recarga el panel.
+
+### 8.4 Presentación
+
+- El precio se muestra en pesos colombianos (`$ 7.200`) con `toLocaleString('es-CO')`, igual que en pedidos.
+- El estado por vencimiento del producto usa su lote con unidades y vencimiento más cercano: `Vigente`, `Por vencer`, `Vencido` o `Sin lotes` (con `—` en la fecha).
+
+---
+
+## 9. Proceso: registro de empleados
+
+### 9.1 Entrada
 
 `POST /api/empleados` con `{ nombres, apellidos, cedula, fecha_nacimiento, correo, clave, cargo | id_cargo }`.
 
-### 8.2 Validaciones
+### 9.2 Validaciones
 
 | Regla | Respuesta |
 |---|---|
@@ -414,7 +453,7 @@ Se muestran los lotes con unidades disponibles, ordenados por fecha de vencimien
 | Cargo resoluble por id o nombre | `400` |
 | Correo o cédula únicos | `409` |
 
-### 8.3 Pasos
+### 9.3 Pasos
 
 1. Resolver el cargo: por `id_cargo`; si no, por nombre (`ilike`); si no existe, se crea.
 2. Cifrar la contraseña con `bcrypt` (10 rondas).
@@ -423,7 +462,7 @@ Se muestran los lotes con unidades disponibles, ordenados por fecha de vencimien
 
 ---
 
-## 9. Matriz de endpoints
+## 10. Matriz de endpoints
 
 | Método | Ruta | Sesión | Cuerpo | Éxito |
 |---|---|---|---|---|
@@ -433,6 +472,7 @@ Se muestran los lotes con unidades disponibles, ordenados por fecha de vencimien
 | GET | `/api/me` | Sí | — | `200 {usuario}` |
 | GET | `/api/productos` | Sí | — | `200 []` |
 | POST | `/api/productos` | Sí | `{nombre, descripcion, precio, id_categoria, stock}` | `201` |
+| PATCH | `/api/productos/:id` | Sí | `{nombre?, descripcion?, precio?}` | `200` (no toca `stock`); `404` si no existe |
 | PATCH | `/api/productos/:id/stock` | Sí | `{cantidad, tipo}` | `200` (legado, sin movimiento) |
 | GET | `/api/lotes` | Sí | — | `200 []` con `disponible` |
 | POST | `/api/lotes` | Sí | `{numero_lote, id_producto, cantidad, fechas, observaciones}` | `201` |
@@ -447,41 +487,42 @@ Se muestran los lotes con unidades disponibles, ordenados por fecha de vencimien
 
 ---
 
-## 10. Datos actuales y deuda técnica
+## 11. Datos actuales y deuda técnica
 
-### 10.1 Estado observado (2026-12-11)
+### 11.1 Estado observado (2026-12-11)
 
 | Dato | Valor |
 |---|---|
-| Producto `Hamburguesa Artesanal` (id 21) | `stock: 47` |
-| Lote `L-20261204-428` | `disponible: 0` (10 entrada − 5 salida − 2 merma − 3 pedido #3) |
-| Pedidos | Pedido #3 `entregado` (total 0) |
+| Productos | 3, todos con `precio: 7200` y `stock: 0` |
+| Lotes | 0 |
+| Movimientos | 0 |
+| Pedidos, facturas y clientes | 0 |
+| Usuario | `admin@controlpan.com` (semilla) |
 
-### 10.2 Desfase pendiente
+El inventario se reinició y el catálogo se volvió a cargar con `Hamburguesa Artesanal` (23), `Hamburguesa Brioche` (24) y `Hamburguesa Ajonjolí Negro` (25).
 
-`producto.stock = 47` no coincide con la suma de lotes (`0`). El panel lo muestra como advertencia. La corrección requiere:
+### 11.2 Desfase de stock: resuelto
 
-1. Definir el conteo físico real.
-2. Aplicar una corrección única y auditada.
-3. Desde ese momento, usar solo `POST /api/movimientos` para mover inventario.
+El desfase anterior (`stock: 47` vs. lotes `0`) se cerró al vaciar lotes y movimientos y dejar todos los productos en `stock: 0`. Para no repetirlo:
 
-Un `ajuste` aislado no corrige el desfase: también mueve el stock por la diferencia.
+1. El panel crea productos con `stock: 0`.
+2. Todo ingreso entra por `POST /api/lotes` o `POST /api/movimientos`.
+3. `PATCH /api/productos/:id/stock` queda como legado y no debe usarse para operar.
 
-### 10.3 Pendientes
+### 11.3 Pendientes
 
 | Tema | Detalle |
 |---|---|
-| Reconciliación | Falta el conteo físico real |
 | Pruebas automatizadas | No hay Jest + Supertest |
-| Categoría en tabla | Se muestra `id_categoria`, no el nombre |
 | Duración de sesión | Código 8 h vs documento 15 min |
 | Intentos de login | No hay límite ni bloqueo |
 | Endpoint legado | `PATCH /api/productos/:id/stock` no genera movimiento |
+| Eliminar productos | No hay `DELETE`; un producto con lotes o pedidos no se puede borrar en cascada |
 | CSRF | No hay token anti-CSRF (cookie `sameSite=lax`) |
 
 ---
 
-## 11. Verificación rápida
+## 12. Verificación rápida
 
 Con el servidor detenido, desde la raíz del proyecto:
 
@@ -505,13 +546,21 @@ curl -c cookies.txt -X POST http://localhost:3000/api/login \
 curl -b cookies.txt http://localhost:3000/api/lotes
 curl -b cookies.txt http://localhost:3000/api/movimientos
 curl -b cookies.txt http://localhost:3000/api/pedidos
+
+# Catálogo: crear y editar un producto
+curl -b cookies.txt -X POST http://localhost:3000/api/productos \
+  -H "Content-Type: application/json" \
+  -d "{\"nombre\":\"Hamburguesa Artesanal\",\"precio\":7200}"
+curl -b cookies.txt -X PATCH http://localhost:3000/api/productos/23 \
+  -H "Content-Type: application/json" \
+  -d "{\"precio\":7200}"
 ```
 
 > Las credenciales semilla (`admin@controlpan.com` / `Admin1234`) son solo para desarrollo y deben cambiarse en producción.
 
 ---
 
-## 12. Relación con el historial de cambios
+## 13. Relación con el historial de cambios
 
 Cada proceso descrito aquí corresponde a una versión del `CHANGELOG.md`:
 
@@ -525,3 +574,38 @@ Cada proceso descrito aquí corresponde a una versión del `CHANGELOG.md`:
 | Clientes, pedidos, factura y FIFO | v0.1.8 |
 | Panel, alertas de vencimiento y desfase | v0.1.9 |
 | Esta documentación | v0.1.10 |
+| Reinicio de datos y recarga del catálogo | v0.1.11 |
+| Alta de productos desde el panel | v0.1.12 |
+| Estado de vencimiento por producto | v0.1.13 |
+| Edición de productos y precios en pesos | v0.1.14 |
+| Documentación de cierre y recorrido desde cero | v0.1.15 |
+
+---
+
+## 14. Recorrido completo desde cero
+
+Con la base vacía, este es el orden mínimo para operar. Cada paso depende del anterior.
+
+| Paso | Dónde | Acción | Resultado |
+|---|---|---|---|
+| 1 | `inventario.html` → Nuevo producto | Nombre y precio | Producto con `stock: 0` |
+| 2 | `lote.html` | Lote, cantidad y fechas | Stock del producto y disponible del lote |
+| 3 | `inventario.html` | Revisar KPIs y estado | Alerta si vence en ≤ 3 días o ya venció |
+| 4 | `movimiento.html` | Entrada, salida, merma o ajuste | Historial auditable y disponible actualizado |
+| 5 | `pedido.html` → Cliente | Nombre, documento y teléfono | Cliente disponible para pedidos |
+| 6 | `pedido.html` → Pedido | Varias líneas con cantidad y precio | Descuento FIFO, detalle y factura |
+| 7 | `pedido.html` → Acciones | Entregar o cancelar | Cancelar repone lotes y stock |
+
+Reglas que conviene recordar durante el recorrido:
+
+- Un pedido **solo** consume lotes vigentes con unidades; si el producto tiene stock pero no lotes, la venta se rechaza.
+- El precio se propone desde el producto, pero puede cambiarse por línea.
+- Cancelar un pedido repone inventario con movimientos `entrada` cuyo motivo empieza por `Pedido #<id> · `.
+- El panel compara `producto.stock` con la suma de sus lotes; si difieren, muestra una advertencia.
+
+### 14.1 Qué no se puede hacer todavía
+
+- Eliminar productos (no hay `DELETE` ni botón en la interfaz).
+- Editar o eliminar clientes.
+- Editar un pedido ya creado (solo entregarlo o cancelarlo).
+- Exportar datos ni consultar reportes.

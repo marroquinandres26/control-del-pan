@@ -470,44 +470,133 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 
 ---
 
-## [v0.2.0] — 2026-12-04 — Próximos pasos (plantilla)
+## [v0.1.11] — 2026-12-11 — Reinicio de datos y recarga del catálogo
+
+### [Datos]
+- Se vació el inventario: 0 lotes y 0 movimientos, y todos los productos quedaron con `stock: 0`.
+- Se eliminó también el historial restante: pedidos, `detalle_pedido`, facturas y clientes.
+- Se recargó el catálogo con tres productos (categoría `General`, precio 0, stock 0):
+  - `Hamburguesa Artesanal` (id 23)
+  - `Hamburguesa Brioche` (id 24)
+  - `Hamburguesa Ajonjolí Negro` (id 25)
+
+### [Validación]
+- `POST /api/productos` → `201` para los tres productos.
+- `GET /api/productos` → 3 registros con `stock: 0`.
+- `GET /api/lotes`, `GET /api/movimientos`, `GET /api/pedidos` y `GET /api/clientes` → `200` con 0 registros.
+- Login admin → `200`; páginas internas → `200`.
+
+### [Pendiente]
+- No existe pantalla para crear productos: `POST /api/productos` solo se puede usar por API. Con el catálogo vacío, `lote.html` no permite registrar el primer lote hasta que exista al menos un producto.
+
+---
+
+## [v0.1.12] — 2026-12-11 — Alta de productos desde el panel
+
+### [Agregado]
+- **`public/inventario.html`** — sección **“Nuevo producto”**:
+  - Campos: nombre (obligatorio, ≤ 100), precio unitario (≥ 0) y descripción opcional.
+  - Envía a `POST /api/productos` con `stock: 0`; el inventario entra después por lotes para no crear desfases.
+  - Mensajes de éxito y error en la misma sección, y refresco automático de la tabla y del filtro.
+  - El botón “Nuevo producto” de las acciones lleva a la sección.
+- **`public/lote.html`** — aviso cuando no hay productos, con enlace a `inventario.html#nuevo-producto`.
+
+### [Corregido]
+- **`public/lote.html`** — el `<h1>` cerraba con `</p>`.
+- **`public/inventario.html`** — el selector de producto se reconstruye al recargar, evitando opciones duplicadas.
+
+### [Validación]
+- `POST /api/productos` → `201` (ya probado con los tres productos del catálogo).
+- Páginas servidas con el nuevo formulario y el aviso (verificado por HTTP).
+- Prueba interactiva en navegador pendiente por el bloqueo del shell.
+
+---
+
+## [v0.1.13] — 2026-12-11 — Estado de vencimiento por producto
+
+### [Agregado]
+- **`public/inventario.html`** — la tabla de productos ahora muestra **Vence** y **Estado** (`Vigente`, `Por vencer`, `Vencido`, `Sin lotes`), calculados con el lote más urgente de cada producto, igual que en “Lotes en existencia”.
+- **`public/inventario.html`** — tarjetas de producto para móvil y tableta (antes la tabla de productos solo se veía desde 1024 px). Los filtros de búsqueda y producto también ocultan las tarjetas.
+
+### [Modificado]
+- **`public/inventario.html`** — se retiró la columna “Categoría”, que mostraba el `id_categoria` (5) en lugar del nombre.
+
+### [Validación]
+- Página servida con las nuevas columnas, la lista móvil y la sección “Nuevo producto” (verificado por HTTP).
+- Prueba interactiva pendiente por el bloqueo del shell.
+
+---
+
+## [v0.1.14] — 2026-12-11 — Edición de productos y precios en pesos
+
+### [Agregado]
+- **`PATCH /api/productos/:id`** — edita `nombre`, `descripcion` y `precio` de un producto (el stock no se toca: sigue entrando por lotes y movimientos).
+  - Valida nombre no vacío y ≤ 100 caracteres, descripción ≤ 200 y precio numérico ≥ 0.
+  - Responde `400` sin campos o con datos inválidos, `404` si el producto no existe.
+- **`public/inventario.html`** — columna **Acciones** con botón **Editar** (también en las tarjetas móviles) que abre un diálogo con nombre, precio y descripción. Al guardar refresca la tabla y el filtro.
+
+### [Modificado]
+- **`public/inventario.html`** — el precio se muestra formateado en pesos (`$ 7.200`) con `toLocaleString('es-CO')`, igual que en pedidos.
+- **`public/css/styles.css`** — estilos del `dialog` y su fondo.
+
+### [Datos]
+- Los tres productos quedaron con **precio 7200 COP**: `Hamburguesa Artesanal` (23), `Hamburguesa Brioche` (24) y `Hamburguesa Ajonjolí Negro` (25).
+
+### [Validación realizada]
+- `node --check server.js` → sin errores; scripts inline de `inventario`, `lote`, `pedido` y `movimiento` compilan.
+- `PATCH /api/productos/23|24|25 {precio:7200}` → `200`; `GET /api/productos` devuelve 7200 en los tres.
+- Casos de error: precio negativo o no numérico → `400`; nombre vacío → `400`; nombre de 101 caracteres → `400`; cuerpo vacío → `400`; producto inexistente → `404`.
+- Sin sesión, `GET /api/productos` y `PATCH /api/productos/:id` → `401`.
+- Resto de módulos intacto: 0 lotes, 0 movimientos, 0 pedidos, 0 clientes; `/inventario.html` → `200` con diálogo, botón Editar y columna Acciones.
+
+---
+
+## [v0.1.15] — 2026-12-11 — Documentación de cierre y estado del proyecto
+
+### [Agregado]
+- **`docs/PROCESOS.md`** — nueva sección **14 “Recorrido completo desde cero”**: orden mínimo para operar sobre una base vacía (producto → lote → movimiento → cliente → pedido → estado), reglas que se deben recordar y límites actuales de la app.
+- **`public/README.md`** — tabla de acciones por página, estado inicial y orden de arranque, y enlaces a la documentación del proyecto.
+
+### [Modificado]
+- **`CHANGELOG.md`**:
+  - La sección `v0.2.0` dejó de ser una plantilla: ahora resume el estado real del sistema y los próximos pasos priorizados.
+  - Bitácora actualizada con las entradas de v0.1.9 a v0.1.15 (panel, manual, reinicio, catálogo, alta y edición de productos).
+  - Checklist de entrega al día: endpoints y pantallas verificadas marcadas; quedan pruebas automatizadas, límite de intentos y el commit.
+
+### [Validación realizada]
+- Lo documentado se contrastó contra `server.js` y las páginas reales.
+- Estado de datos verificado por API: 3 productos a 7200 COP, 0 lotes, 0 movimientos, 0 pedidos y 0 clientes.
+- Las 6 páginas responden `200` con sesión.
+
+---
+
+## [v0.2.0] — 2026-12-11 — Próximos pasos (actualizado)
+
+### [Estado del sistema]
+- Autenticación con sesión, guard de páginas y `requireAuth` en toda la API.
+- Catálogo de productos con alta y edición (nombre, descripción y precio).
+- Lotes con movimiento de entrada y disponible calculado desde movimientos.
+- Movimientos auditables por lote (`entrada`, `salida`, `merma`, `ajuste`).
+- Clientes y pedidos con FIFO por vencimiento, factura, entrega y cancelación con reposición.
+- Panel con KPIs, alertas de vencimiento, estado por producto y aviso de desfase.
+- Empleados con contraseña cifrada.
+- Inventario reiniciado: 0 lotes y 0 movimientos. Catálogo: 3 productos a 7200 COP con stock 0.
 
 ### [Pendiente] — Prioridad alta
-- [ ] Crear `.env` real con credenciales Supabase del proyecto
-- [ ] Ejecutar SQL en Supabase para crear tablas:
-  ```sql
-  -- Categoría
-  CREATE TABLE categoria (
-    id_categoria SERIAL PRIMARY KEY,
-    nombre TEXT NOT NULL UNIQUE
-  );
-  -- Producto
-  CREATE TABLE producto (
-    id_producto SERIAL PRIMARY KEY,
-    nombre TEXT NOT NULL,
-    descripcion TEXT,
-    precio NUMERIC(10,2) DEFAULT 0,
-    id_categoria INT REFERENCES categoria(id_categoria),
-    stock INTEGER NOT NULL DEFAULT 0,
-    created_at TIMESTAMPTZ DEFAULT NOW()
-  );
-  -- Índice para búsquedas
-  CREATE INDEX idx_producto_nombre ON producto(nombre);
-  ```
-- [ ] Probar `GET /api/productos` → array (incluso vacío)
-- [ ] Probar `POST /api/productos` desde `lote.html`
-- [ ] Probar `PATCH /api/productos/:id/stock` desde `movimiento.html`
+- [ ] Pruebas automatizadas con Jest + Supertest: login, lotes, movimientos, pedidos, cancelación y validaciones.
+- [ ] `DELETE /api/productos/:id` con validación de dependencias (lotes y pedidos); hoy no se puede retirar un producto desde la app.
+- [ ] Decidir y alinear la duración de la sesión (código 8 h vs documento 15 min).
 
 ### [Pendiente] — Prioridad media
-- [ ] Conectar `pedido.html` → nuevo endpoint `POST /api/pedidos`
-- [ ] Conectar `empleado.html` → nuevo endpoint `POST /api/empleados`
-- [ ] Crear tablas `lote`, `movimiento`, `pedido`, `empleado` en Supabase si se requiere persistencia propia
-- [ ] Agregar autenticación JWT (middleware `auth` en rutas `/api/*`)
+- [ ] Límite de intentos de login (3 intentos con bloqueo temporal), como pide el requisito.
+- [ ] Nombre de categoría en la API o en el panel si se vuelven a usar categorías (hoy todo va a "General").
+- [ ] Filtros y paginación del lado del servidor para lotes, movimientos y pedidos.
+- [ ] Exportar inventario y pedidos a CSV.
 
 ### [Pendiente] — Prioridad baja
-- [ ] Paginación en `GET /api/productos` (`?page=&limit=`)
-- [ ] Filtros server-side (categoría, stock bajo, búsqueda)
-- [ ] Tests automatizados (Jest + Supertest)
+- [ ] Reportes de consumo por producto y por cliente.
+- [ ] Token anti-CSRF.
+- [ ] Respaldo y restauración de datos desde la app.
 
 ---
 
@@ -522,10 +611,17 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 | 2026-12-04 | Andres | Documentación CHANGELOG reconstruida desde día 1 con detalle técnico y bitácora | `CHANGELOG.md` | ✅ Hecho |
 | 2026-12-04 | Andres | **Lotes reales**: tabla `lote` + endpoints GET/POST `/api/lotes` + `lote.html` reescrito con trazabilidad | `server.js`, `public/lote.html` | ✅ Hecho |
 | 2026-12-04 | Andres | **Auth real**: login/logout/sesión (express-session + bcrypt), `requireAuth` en API y guard de páginas, login y registro de empleado con contraseña | `server.js`, `public/index.html`, `public/empleado.html`, `public/js/app.js`, `package.json` | ✅ Hecho |
-| 2026-12-05 | — | *(Pendiente)* Ejecutar SQL de auth (`ALTER empleado ADD password_hash` + semilla) y probar login real | — | ⏳ Pendiente |
-| 2026-12-05 | — | *(Pendiente)* Crear tablas en Supabase (categoria, producto, lote) + probar conexión real | — | ⏳ Pendiente |
-| 2026-12-05 | — | *(Pendiente)* Conectar `pedido.html` y `empleado.html` a API | `pedido.html`, `empleado.html`, `server.js` | ⏳ Pendiente |
-| 2026-12-05 | — | *(Pendiente)* Endpoint para movimientos (persistencia propia tabla `movimiento`) | `server.js`, `movimiento.html` | ⏳ Pendiente |
+| 2026-12-11 | Andres | **Panel real**: KPIs, alerta de vencimientos ≤ 3 días, lotes en existencia, aviso de desfase | `public/inventario.html`, `public/css/styles.css` | ✅ Hecho |
+| 2026-12-11 | Andres | **Manual de procesos** (`docs/PROCESOS.md`) y actualización de `AGENTS.md` | `docs/PROCESOS.md`, `AGENTS.md` | ✅ Hecho |
+| 2026-12-11 | Andres | **Reinicio de datos**: 0 lotes, 0 movimientos, productos con stock 0; historial de pedidos y clientes vaciado | Supabase | ✅ Hecho |
+| 2026-12-11 | Andres | **Catálogo recargado**: Hamburguesa Artesanal, Brioche y Ajonjolí Negro | Supabase | ✅ Hecho |
+| 2026-12-11 | Andres | **Alta de producto desde el panel** + aviso en `lote.html` cuando no hay productos | `public/inventario.html`, `public/lote.html` | ✅ Hecho |
+| 2026-12-11 | Andres | **Estado por vencimiento por producto** (Vigente / Por vencer / Vencido / Sin lotes) y tarjetas móviles | `public/inventario.html` | ✅ Hecho |
+| 2026-12-11 | Andres | **Edición de productos** (`PATCH /api/productos/:id`) con diálogo en el panel y precios en pesos | `server.js`, `public/inventario.html`, `public/css/styles.css` | ✅ Hecho |
+| 2026-12-11 | Andres | **Documentación de cierre**: README de `public/`, recorrido desde cero y checklist actualizado | `public/README.md`, `docs/PROCESOS.md`, `CHANGELOG.md` | ✅ Hecho |
+| — | — | *(Pendiente)* Pruebas automatizadas con Jest + Supertest | `tests/` | ⏳ Pendiente |
+| — | — | *(Pendiente)* Límite de intentos de login y duración de sesión definitiva | `server.js` | ⏳ Pendiente |
+| — | — | *(Pendiente)* Commit y subida de los cambios | Git | ⏳ Pendiente |
 
 ---
 
@@ -559,27 +655,35 @@ Cada vez que realicen un cambio en el proyecto, agreguen una entrada nueva **al 
 
 ## Checklist de entrega (marcar al completar)
 
-- [ ] `npm install` sin errores
-- [ ] `node server.js` levanta en `http://localhost:3000`
-- [ ] `GET /api/salud` responde `{ "estado": "ok", ... }`
-- [ ] `GET /api/productos` lista productos (o array vacío si no hay datos)
-- [ ] `POST /api/productos` crea producto con stock
-- [ ] `PATCH /api/productos/:id/stock` actualiza stock (entrada/salida/merma/ajuste)
-- [ ] **`GET /api/lotes` lista lotes con info de producto**
-- [ ] **`POST /api/lotes` registra lote + actualiza stock producto**
-- [ ] Frontend: `inventario.html` muestra KPIs y tabla
-- [ ] **Frontend: `lote.html` registra lote → POST a `/api/lotes` (trazabilidad completa)**
-- [ ] Frontend: `movimiento.html` registra movimiento → PATCH a `/api/productos/:id/stock`
-- [ ] Variables de entorno en `.env` (no commiteado): `SUPABASE_URL`, `SUPABASE_KEY`, `SESSION_SECRET`, `PORT`
-- [ ] Tabla `producto` en Supabase con columna `stock INTEGER NOT NULL DEFAULT 0`
-- [ ] Tabla `categoria` en Supabase (para FK de productos)
-- [ ] **Tabla `lote` en Supabase (trazabilidad: numero_lote UNIQUE, id_producto FK, fechas, cantidad)**
-- [ ] **Columna `empleado.password_hash` + empleado semilla (SQL de v0.1.5)**
-- [ ] **`POST /api/login` valida credenciales reales (bcrypt)**
-- [ ] **`POST /api/logout` cierra sesión**
-- [ ] **Páginas internas y API protegidas sin sesión (401 / redirect)**
-- [ ] Documentación final en `CHANGELOG.md` actualizada
-- [ ] Repositorio Git inicializado (`git init`, `git add .`, `git commit -m "chore: initial commit"`)
+- [x] `npm install` sin errores
+- [x] `node server.js` levanta en `http://localhost:3000`
+- [x] `GET /api/salud` responde `{ "estado": "ok", ... }`
+- [x] `GET /api/productos` lista productos (o array vacío si no hay datos)
+- [x] `POST /api/productos` crea producto con stock inicial
+- [x] `PATCH /api/productos/:id` edita nombre, descripción y precio
+- [x] `PATCH /api/productos/:id/stock` actualiza stock (legado, sin movimiento)
+- [x] **`GET /api/lotes` lista lotes con info de producto y `disponible`**
+- [x] **`POST /api/lotes` registra lote + movimiento de entrada + stock**
+- [x] **`GET/POST /api/movimientos` con historial y compensación**
+- [x] **`GET/POST /api/clientes`**
+- [x] **`GET/POST /api/pedidos` con FIFO, factura y detalle**
+- [x] **`PATCH /api/pedidos/:id/estado` entrega o cancela (con reposición)**
+- [x] **`POST /api/empleados` con contraseña cifrada**
+- [x] Frontend: `inventario.html` con KPIs, alertas, lotes, productos, alta y edición
+- [x] **Frontend: `lote.html` registra lote → `POST /api/lotes`**
+- [x] **Frontend: `movimiento.html` usa `POST /api/movimientos` (auditado)**
+- [x] **Frontend: `pedido.html` con resumen en vivo, alta de cliente y acciones de estado**
+- [x] **Frontend: `empleado.html` → `POST /api/empleados`**
+- [x] Variables de entorno en `.env` (no commiteado): `SUPABASE_URL`, `SUPABASE_KEY`, `SESSION_SECRET`, `PORT`
+- [x] Tablas `producto`, `categoria`, `lote`, `movimiento`, `cliente`, `pedido`, `detalle_pedido`, `factura`, `empleado`, `cargo`
+- [x] **Columna `empleado.password_hash` + empleado semilla**
+- [x] **`POST /api/login` valida credenciales reales (bcrypt)**
+- [x] **`POST /api/logout` cierra sesión**
+- [x] **Páginas internas y API protegidas sin sesión (401 / redirect)**
+- [x] Documentación en `CHANGELOG.md`, `docs/PROCESOS.md` y `public/README.md`
+- [ ] Pruebas automatizadas (Jest + Supertest)
+- [ ] Límite de intentos de login
+- [ ] Commit y subida al repositorio (`git add .` + `git commit`)
 
 ---
 

@@ -14,10 +14,11 @@
 <main id="contenido">
 
 <p class="crumb"><a href="inventario.html">Inventario</a> › Registrar lote</p>
-<h1>Registrar lote de producción</p>
+<h1>Registrar lote de producción</h1>
 <p class="lead">Los campos con * son obligatorios.</p>
 <div id="summary" class="alert" role="alert" hidden><b class="ic" aria-hidden="true">!</b><p><strong>El lote no se guardó.</strong> Corrija los campos marcados.</p></div>
 <div id="ok" class="alert" role="status" tabindex="-1" hidden><b class="ic" aria-hidden="true">✓</b><p><strong>Lote registrado.</strong> El stock se actualizó.</p></div>
+<div id="sin-productos" class="alert" role="status" hidden><b class="ic" aria-hidden="true">!</b><p><strong>No hay productos registrados.</strong> <a href="inventario.html#nuevo-producto">Cree un producto</a> antes de registrar un lote.</p></div>
 <form class="card form2" data-validate data-api="true" novalidate>
  <div class="field" data-rules="req" data-msg-req="Seleccione un producto."><label for="producto">Producto *</label><select id="producto"><option value="">Cargando…</option></select><p class="msg" role="alert"></p></div>
  <div class="field" data-rules="req" data-msg-req="El número de lote es obligatorio."><label for="nlote">N.º de lote *</label><input id="nlote" aria-describedby="h1"><p class="hint" id="h1">Formato: L-YYYYMMDD-XXX (ej. L-20261020-B01). Se sugiere uno automático.</p><p class="msg" role="alert"></p></div>
@@ -58,8 +59,15 @@
 
   // Cargar productos al iniciar
   window.api('/productos').then(function(prods){
+    var aviso = document.getElementById('sin-productos');
+    if(!prods || !prods.length){
+      productoSel.innerHTML = '<option value="">No hay productos registrados</option>';
+      if(aviso) aviso.hidden = false;
+      return;
+    }
+    if(aviso) aviso.hidden = true;
     productoSel.innerHTML = '<option value="">Seleccione…</option>';
-    (prods||[]).forEach(function(p){
+    prods.forEach(function(p){
       var opt = document.createElement('option');
       opt.value = p.id_producto;
       opt.textContent = p.nombre + (p.stock != null ? ' (stock: '+p.stock+')' : '');

@@ -247,6 +247,59 @@ app.post("/api/productos", requireAuth, async (req, res) => {
   }
 });
 
+/** Editar nombre, descripción o precio de un producto */
+app.patch("/api/productos/:id", requireAuth, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { nombre, descripcion, precio } = req.body;
+    const cambios = {};
+
+    if (nombre !== undefined) {
+      const n = String(nombre).trim();
+      if (!n) {
+        return res.status(400).json({ mensaje: "El nombre del producto no puede estar vacío." });
+      }
+      if (n.length > 100) {
+        return res.status(400).json({ mensaje: "El nombre no puede superar 100 caracteres." });
+      }
+      cambios.nombre = n;
+    }
+
+    if (descripcion !== undefined) {
+      const d = String(descripcion == null ? "" : descripcion).trim();
+      if (d.length > 200) {
+        return res.status(400).json({ mensaje: "La descripción no puede superar 200 caracteres." });
+      }
+      cambios.descripcion = d;
+    }
+
+    if (precio !== undefined) {
+      const p = Number(precio);
+      if (!Number.isFinite(p) || p < 0) {
+        return res.status(400).json({ mensaje: "El precio debe ser un número mayor o igual a 0." });
+      }
+      cambios.precio = p;
+    }
+
+    if (!Object.keys(cambios).length) {
+      return res.status(400).json({ mensaje: "No hay campos para actualizar." });
+    }
+
+    const { data, error } = await supabase
+      .from("producto")
+      .update(cambios)
+      .eq("id_producto", id)
+      .select();
+    if (error) throw error;
+    if (!data || !data.length) {
+      return res.status(404).json({ mensaje: "Producto no encontrado." });
+    }
+    res.json(data[0]);
+  } catch (err) {
+    res.status(500).json({ mensaje: err.message });
+  }
+});
+
 /** Actualizar el stock de un producto (entrada, salida, merma o ajuste) */
 app.patch("/api/productos/:id/stock", requireAuth, async (req, res) => {
   try {

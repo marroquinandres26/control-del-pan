@@ -39,16 +39,42 @@
  <div><label for="q">Buscar producto</label><input id="q" type="search" placeholder="Ej. Pan brioche"></div>
  <div><label for="prod">Producto</label><select id="prod"><option>Todos</option></select></div>
 </form>
-<table><caption class="sr" style="position:absolute;left:-999px">Productos en existencia</caption><thead><tr><th scope="col">Producto</th><th scope="col">Stock</th><th scope="col">Precio</th><th scope="col">Categoría</th></tr></thead><tbody id="cuerpo-productos"></tbody></table>
+<table><caption class="sr" style="position:absolute;left:-999px">Productos en existencia</caption><thead><tr><th scope="col">Producto</th><th scope="col">Stock</th><th scope="col">Precio</th><th scope="col">Vence</th><th scope="col">Estado</th><th scope="col">Acciones</th></tr></thead><tbody id="cuerpo-productos"></tbody></table>
+<ul class="lots" id="productos-movil"></ul>
 <div id="vaciodatos" class="alert" role="status" hidden><b class="ic" aria-hidden="true">!</b><p><strong>No hay productos registrados.</strong> Agregue uno desde "Registrar lote".</p></div>
-<div class="actions"><a class="btn pri" href="lote.html">Registrar producto / lote</a><a class="btn sec" href="movimiento.html">Registrar movimiento de stock</a></div>
+<div class="actions"><a class="btn pri" href="#nuevo-producto">Nuevo producto</a><a class="btn sec" href="movimiento.html">Registrar movimiento de stock</a></div>
 </section>
+
+<section id="nuevo-producto" aria-labelledby="np">
+<h2 id="np">Nuevo producto</h2>
+<p class="hint">El stock se carga después registrando un lote de producción.</p>
+<form id="form-producto" class="form2" novalidate>
+ <div class="field" data-campo="nombre"><label for="p-nombre">Nombre *</label><input id="p-nombre" maxlength="100" autocomplete="off" placeholder="Ej. Pan de ajonjolí"><p class="msg" role="alert"></p></div>
+ <div class="field" data-campo="precio"><label for="p-precio">Precio unitario</label><input id="p-precio" type="number" min="0" step="0.01" value="0" inputmode="decimal"><p class="msg" role="alert"></p></div>
+ <div class="field full" data-campo="descripcion"><label for="p-descripcion">Descripción (opcional)</label><input id="p-descripcion" maxlength="200"><p class="msg" role="alert"></p></div>
+ <div class="actions full"><button class="btn pri" type="submit">Guardar producto</button></div>
+</form>
+<div id="msg-producto" class="alert" role="status" hidden></div>
+</section>
+
+<dialog id="dlg-producto" aria-labelledby="dlg-titulo">
+<form id="form-editar" novalidate>
+<h2 id="dlg-titulo">Editar producto</h2>
+<p class="hint" id="dlg-sub">Cambie el nombre, el precio o la descripción.</p>
+<div class="field" data-campo="nombre"><label for="e-nombre">Nombre *</label><input id="e-nombre" maxlength="100" autocomplete="off"><p class="msg" role="alert"></p></div>
+<div class="field" data-campo="precio"><label for="e-precio">Precio unitario</label><input id="e-precio" type="number" min="0" step="0.01" inputmode="decimal"><p class="msg" role="alert"></p></div>
+<div class="field full" data-campo="descripcion"><label for="e-descripcion">Descripción (opcional)</label><input id="e-descripcion" maxlength="200"><p class="msg" role="alert"></p></div>
+<div id="msg-editar" class="alert full" role="status" hidden></div>
+<div class="actions full"><button class="btn pri" type="submit">Guardar cambios</button><button class="btn sec" type="button" id="e-cancelar">Cancelar</button></div>
+</form>
+</dialog>
 </main>
 <script src="js/app.js"></script>
 <script>
 (function(){
   var kpis = document.getElementById('kpis');
   var cuerpo = document.getElementById('cuerpo-productos');
+  var productosMovil = document.getElementById('productos-movil');
   var selProd = document.getElementById('prod');
   var vacio = document.getElementById('vaciodatos');
   var filtroQ = document.getElementById('q');
@@ -213,19 +239,65 @@
     lead.textContent = 'Existencias de pan por lote al ' + fecha(hoy()) + '. Unidades en lotes vigentes: ' + total + '.';
   }
 
-  function render(data) {
+  function estadoProducto(idProducto, lotes) {
+    var propios = (lotes || []).filter(function(l) {
+      return l.id_producto === idProducto && disponible(l) > 0;
+    });
+    if (!propios.length) return { txt: 'Sin lotes', cls: 'badge', vence: '—' };
+
+    var urgente = propios[0];
+    for (var i = 1; i < propios.length; i++) {
+      if (dias(propios[i].fecha_vencimiento) < dias(urgente.fecha_vencimiento)) urgente = propios[i];
+    }
+    var n = dias(urgente.fecha_vencimiento);
+    var txt = isNaN(n) ? 'Sin fecha' : (n < 0 ? 'Vencido' : (n <= 3 ? 'Por vencer' : 'Vigente'));
+    var cls = isNaN(n) ? 'badge' : (n < 0 ? 'badge bad' : (n <= 3 ? 'badge warn' : 'badge ok'));
+    return { txt: txt, cls: cls, vence: fecha(urgente.fecha_vencimiento) };
+  }
+
+  function pesos(v){
+    var n = Number(v);
+    if(!isFinite(n)) return '—';
+    return '$' + n.toLocaleString('es-CO', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  }
+
+  function render(data, lotes) {
     if (!cuerpo) return;
     cuerpo.innerHTML = '';
+    if (productosMovil) productosMovil.innerHTML = '';
+    if (selProd) {
+      selProd.innerHTML = '';
+      var todos = document.createElement('option');
+      todos.value = 'Todos';
+      todos.textContent = 'Todos';
+      selProd.appendChild(todos);
+    }
     data.forEach(function(p) {
       var stock = Number(p.stock || 0);
+      var nombre = p.nombre || 'Producto';
+      var precio = p.precio != null ? pesos(p.precio) : '—';
+      var est = estadoProducto(p.id_producto, lotes);
+
       // Fila de tabla
       var tr = document.createElement('tr');
-      tr.innerHTML = '<td>' + (p.nombre || 'Producto') + '</td><td>' + stock + ' und</td><td>' + (p.precio != null ? p.precio : '-') + '</td><td>' + (p.id_categoria != null ? p.id_categoria : '-') + '</td>';
+      tr.innerHTML = '<td>' + nombre + '</td><td>' + stock + ' und</td><td>' + precio + '</td><td>' + est.vence + '</td><td><span class="' + est.cls + '">' + est.txt + '</span></td>' +
+        '<td><div class="acciones-pedido"><button class="btn sec" type="button" data-editar="' + p.id_producto + '">Editar</button></div></td>';
       cuerpo.appendChild(tr);
+
+      // Tarjeta para móvil
+      if (productosMovil) {
+        var li = document.createElement('li');
+        li.innerHTML = '<div class="r"><b>' + nombre + '</b><span class="' + est.cls + '">' + est.txt + '</span></div>' +
+          '<p class="kpi">' + stock + ' und</p>' +
+          '<p class="hint">Precio: ' + precio + ' · Vence: ' + est.vence + '</p>' +
+          '<div class="acciones-pedido"><button class="btn sec" type="button" data-editar="' + p.id_producto + '">Editar</button></div>';
+        productosMovil.appendChild(li);
+      }
+
       // Opción del filtro
       var opt = document.createElement('option');
-      opt.value = p.nombre;
-      opt.textContent = p.nombre;
+      opt.value = nombre;
+      opt.textContent = nombre;
       selProd.appendChild(opt);
     });
     if (vacio) vacio.hidden = data.length > 0;
@@ -237,7 +309,7 @@
       var lotes = res[1] || [];
 
       window.__productos = productos;
-      render(productos);
+      render(productos, lotes);
       aplicarFiltros(productos);
       renderLotes(lotes);
       renderKpis(lotes);
@@ -255,11 +327,171 @@
     if (!filtroQ || !filtroProd || !cuerpo) return;
     var q = (filtroQ.value || '').toLowerCase();
     var p = filtroProd.value;
+    function visible(item) {
+      var nombre = (item && item.nombre) || '';
+      return nombre.toLowerCase().includes(q) && (p === 'Todos' || nombre === p);
+    }
     var filas = cuerpo.querySelectorAll('tr');
     filas.forEach(function(tr, i) {
-      var nombre = (data[i] && data[i].nombre) || '';
-      var mostrar = (nombre.toLowerCase().includes(q)) && (p === 'Todos' || nombre === p);
-      tr.style.display = mostrar ? '' : 'none';
+      tr.style.display = visible(data[i]) ? '' : 'none';
+    });
+    if (productosMovil) {
+      var tarjetas = productosMovil.querySelectorAll('li');
+      tarjetas.forEach(function(li, i) {
+        li.hidden = !visible(data[i]);
+      });
+    }
+  }
+
+  // Alta de producto desde el panel (stock inicial 0: entra con los lotes).
+  var formProd = document.getElementById('form-producto');
+  var msgProd = document.getElementById('msg-producto');
+  var pNombre = document.getElementById('p-nombre');
+  var pPrecio = document.getElementById('p-precio');
+  var pDesc = document.getElementById('p-descripcion');
+
+  function campoDe(input){ return input ? input.closest('.field') : null; }
+
+  function errorCampo(input, texto){
+    var f = campoDe(input);
+    if (!f) return;
+    f.classList.toggle('err', !!texto);
+    input.setAttribute('aria-invalid', texto ? 'true' : 'false');
+    var m = f.querySelector('.msg');
+    if (m) m.textContent = texto || '';
+  }
+
+  function mensajeProducto(tipo, html){
+    if (!msgProd) return;
+    if (!html) { msgProd.hidden = true; msgProd.innerHTML = ''; return; }
+    msgProd.innerHTML = '<b class="ic" aria-hidden="true">' + (tipo === 'ok' ? '✓' : '!') + '</b><p>' + html + '</p>';
+    msgProd.hidden = false;
+  }
+
+  if (formProd) {
+    formProd.addEventListener('submit', function(e){
+      e.preventDefault();
+      mensajeProducto('', '');
+
+      var nombre = (pNombre.value || '').trim();
+      var precio = Number(pPrecio.value === '' ? 0 : pPrecio.value);
+      var errores = [];
+
+      if (!nombre) { errorCampo(pNombre, 'Escribe el nombre del producto.'); errores.push(pNombre); }
+      else if (nombre.length > 100) { errorCampo(pNombre, 'Máximo 100 caracteres.'); errores.push(pNombre); }
+      else errorCampo(pNombre, '');
+
+      if (!isFinite(precio) || precio < 0) { errorCampo(pPrecio, 'El precio debe ser 0 o mayor.'); errores.push(pPrecio); }
+      else errorCampo(pPrecio, '');
+
+      if (errores.length) { errores[0].focus(); return; }
+
+      var btn = formProd.querySelector('button[type="submit"]');
+      if (btn) btn.disabled = true;
+
+      window.api('/productos', {
+        method: 'POST',
+        body: {
+          nombre: nombre,
+          descripcion: (pDesc.value || '').trim(),
+          precio: precio,
+          stock: 0
+        }
+      }).then(function(nuevo){
+        formProd.reset();
+        pPrecio.value = '0';
+        mensajeProducto('ok', '<strong>Producto creado:</strong> ' + (nuevo.nombre || nombre) + '. Ya aparece en la tabla y en “Registrar lote”.');
+        cargar();
+        pNombre.focus();
+      }).catch(function(err){
+        mensajeProducto('err', '<strong>No se pudo crear el producto:</strong> ' + (err.message || err));
+      }).then(function(){
+        if (btn) btn.disabled = false;
+      });
+    });
+  }
+
+  // Edición de producto: nombre, precio y descripción.
+  var dlg = document.getElementById('dlg-producto');
+  var formEditar = document.getElementById('form-editar');
+  var msgEditar = document.getElementById('msg-editar');
+  var eNombre = document.getElementById('e-nombre');
+  var ePrecio = document.getElementById('e-precio');
+  var eDesc = document.getElementById('e-descripcion');
+  var eCancelar = document.getElementById('e-cancelar');
+  var editando = null;
+
+  function mensajeEditar(tipo, html){
+    if (!msgEditar) return;
+    if (!html) { msgEditar.hidden = true; msgEditar.innerHTML = ''; return; }
+    msgEditar.innerHTML = '<b class="ic" aria-hidden="true">' + (tipo === 'ok' ? '✓' : '!') + '</b><p>' + html + '</p>';
+    msgEditar.hidden = false;
+  }
+
+  function abrirEdicion(id){
+    var prod = (window.__productos || []).filter(function(x){ return x.id_producto === id; })[0];
+    if (!prod || !dlg) return;
+    editando = id;
+    eNombre.value = prod.nombre || '';
+    ePrecio.value = prod.precio != null ? prod.precio : 0;
+    eDesc.value = prod.descripcion || '';
+    errorCampo(eNombre, '');
+    errorCampo(ePrecio, '');
+    mensajeEditar('', '');
+    if (typeof dlg.showModal === 'function') dlg.showModal();
+    else dlg.setAttribute('open', 'open');
+    eNombre.focus();
+    eNombre.select();
+  }
+
+  function cerrarEdicion(){
+    editando = null;
+    if (!dlg) return;
+    if (typeof dlg.close === 'function') dlg.close();
+    else dlg.removeAttribute('open');
+  }
+
+  document.addEventListener('click', function(e){
+    var btn = e.target.closest ? e.target.closest('[data-editar]') : null;
+    if (!btn) return;
+    abrirEdicion(Number(btn.getAttribute('data-editar')));
+  });
+
+  if (eCancelar) eCancelar.addEventListener('click', cerrarEdicion);
+
+  if (formEditar) {
+    formEditar.addEventListener('submit', function(e){
+      e.preventDefault();
+      mensajeEditar('', '');
+      if (editando == null) return;
+
+      var nombre = (eNombre.value || '').trim();
+      var precio = Number(ePrecio.value === '' ? 0 : ePrecio.value);
+      var errores = [];
+
+      if (!nombre) { errorCampo(eNombre, 'Escribe el nombre del producto.'); errores.push(eNombre); }
+      else if (nombre.length > 100) { errorCampo(eNombre, 'Máximo 100 caracteres.'); errores.push(eNombre); }
+      else errorCampo(eNombre, '');
+
+      if (!isFinite(precio) || precio < 0) { errorCampo(ePrecio, 'El precio debe ser 0 o mayor.'); errores.push(ePrecio); }
+      else errorCampo(ePrecio, '');
+
+      if (errores.length) { errores[0].focus(); return; }
+
+      var btn = formEditar.querySelector('button[type="submit"]');
+      if (btn) btn.disabled = true;
+
+      window.api('/productos/' + editando, {
+        method: 'PATCH',
+        body: { nombre: nombre, precio: precio, descripcion: (eDesc.value || '').trim() }
+      }).then(function(){
+        cerrarEdicion();
+        cargar();
+      }).catch(function(err){
+        mensajeEditar('err', '<strong>No se pudo guardar:</strong> ' + (err.message || err));
+      }).then(function(){
+        if (btn) btn.disabled = false;
+      });
     });
   }
 
