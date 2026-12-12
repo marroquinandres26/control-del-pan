@@ -198,8 +198,8 @@ async function ejecutarPruebas() {
     assert(res.status === 401, "estado " + res.status);
   });
 
-  await prueba("Las 5 páginas internas responden 200 con sesión", async () => {
-    const paginas = ["/inventario.html", "/lote.html", "/movimiento.html", "/pedido.html", "/empleado.html"];
+  await prueba("Las 6 páginas internas responden 200 con sesión", async () => {
+    const paginas = ["/inventario.html", "/lote.html", "/movimiento.html", "/pedido.html", "/reportes.html", "/empleado.html"];
     for (const p of paginas) {
       const res = await api(p);
       assert(res.status === 200, p + " → " + res.status);
@@ -747,6 +747,111 @@ async function ejecutarPruebas() {
     });
     assert(reposicion.length === 1, "reposiciones: " + reposicion.length);
     assert(Number(reposicion[0].cantidad) === 3, "cantidad repuesta " + reposicion[0].cantidad);
+  });
+
+  // ---------- Reportes y exportación CSV ----------
+  await prueba("GET /api/reportes sin sesión responde 401", async () => {
+    const res = await api("/api/reportes", { cookie: null });
+    assert(res.status === 401, "estado " + res.status);
+  });
+
+  await prueba("GET /api/reportes rechaza fechas inválidas", async () => {
+    const res = await api("/api/reportes?desde=2026-13-01&hasta=2026-12-31");
+    assert(res.status === 400, "estado " + res.status);
+  });
+
+  await prueba("GET /api/reportes rechaza un rango invertido", async () => {
+    const res = await api("/api/reportes?desde=" + sumarDias(2) + "&hasta=" + sumarDias(1));
+    assert(res.status === 400, "estado " + res.status);
+  });
+
+  await prueba("GET /api/reportes agrega ventas del período y excluye cancelados", async () => {
+    const hoy = sumarDias(0);
+    const antes = await api("/api/reportes?desde=" + hoy + "&hasta=" + hoy);
+    assert(antes.status === 200, "estado " + antes.status);
+    assert(antes.data.rango.desde === hoy, "rango desde " + antes.data.rango.desde);
+    const base = antes.data.resumen;
+    const prodAntes = (antes.data.porProducto || []).filter(function (p) { return p.id_producto === productoId; })[0] || { unidades: 0, total: 0, pedidos: 0 };
+    const cliAntes = (antes.data.porCliente || []).filter(function (c) { return c.id_cliente === clienteId; })[0] || { pedidos: 0, unidades: 0, total: 0 };
+    const diaAntes = (antes.data.porDia || []).filter(function (d) { return d.fecha === hoy; })[0] || { pedidos: 0, unidades: 0, total: 0 };
+
+    const alta = await api("/api/pedidos", {
+      method: "POST",
+      body: { id_cliente: clienteId, fecha_entrega: sumarDias(1), items: [{ id_producto: productoId, cantidad: 2, precio_unitario: 1250 }] }
+    });
+    assert(alta.status === 201, "alta: estado " + alta.status);
+    const id = alta.data.pedido.id_pedido;
+    creados.pedidos.push(id);
+
+    const despues = await api("/api/reportes?desde=" + hoy + "&hasta=" + hoy);
+    assert(despues.status === 200, "estado " + despues.status);
+    const r = despues.data.resumen;
+    assert(r.vendidos === base.vendidos + 1, "vendidos " + r.vendidos);
+    assert(r.unidades === base.unidades + 2, "unidades " + r.unidades);
+    assert(r.total === Math.round((base.total + 2500) * 100) / 100, "total " + r.total);
+    assert(r.pedidos === base.pedidos + 1, "pedidos " + r.pedidos);
+
+    const prod = (despues.data.porProducto || []).filter(function (p) { return p.id_producto === productoId; })[0];
+    assert(prod, "producto sin fila");
+    assert(prod.unidades === prodAntes.unidades + 2, "unidades del producto " + prod.unidades);
+    assert(prod.total === Math.round((prodAntes.total + 2500) * 100) / 100, "total del producto " + prod.total);
+    assert(prod.pedidos === prodAntes.pedidos + 1, "pedidos del producto " + prod.pedidos);
+
+    const cli = (despues.data.porCliente || []).filter(function (c) { return c.id_cliente === clienteId; })[0];
+    assert(cli && cli.pedidos === cliAntes.pedidos + 1, "pedidos del cliente " + (cli && cli.pedidos));
+
+    const dia = (despues.data.porDia || []).filter(function (d) { return d.fecha === hoy; })[0];
+    assert(dia && dia.pedidos === diaAntes.pedidos + 1, "pedidos del día " + (dia && dia.pedidos));
+    assert(dia.unidades === diaAntes.unidades + 2, "unidades del día " + dia.unidades);
+  });
+
+  await prueba("Los CSV de exportación exigen sesión", async () => {
+    const res = await api("/api/exportar/inventario.csv", { cookie: null });
+    assert(res.status === 401, "estado " + res.status);
+  });
+
+  await prueba("GET /api/exportar/pedidos.csv incluye el pedido del período", async () => {
+    const hoy = sumarDias(0);
+    const res = await api("/api/exportar/pedidos.csv?desde=" + hoy + "&hasta=" + hoy);
+    assert(res.status === 200, "estado " + res.status);
+    assert(/text\/csv/.test(res.headers.get("content-type") || ""), "content-type " + res.headers.get("content-type"));
+    assert(/attachment; filename="pedidos-/.test(res.headers.get("content-disposition") || ""), "sin descarga");
+    assert(typeof res.data === "string", "el CSV no es texto");
+    const bruto = await fetch(BASE + "/api/exportar/pedidos.csv?desde=" + hoy + "&hasta=" + hoy, { headers: { cookie: cookie } });
+    const bytes = new Uint8Array(await bruto.arrayBuffer());
+    assert(bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf, "sin BOM");
+    assert(res.data.indexOf("ID;Fecha;Cliente;Documento;Entrega;Estado;Unidades;Total") >= 0, "cabecera inesperada");
+    assert(res.data.indexOf("\r\n" + pedidoEntregado + ";") >= 0, "falta el pedido entregado");
+  });
+
+  await prueba("GET /api/exportar/inventario.csv trae la cabecera y los productos", async () => {
+    const res = await api("/api/exportar/inventario.csv");
+    assert(res.status === 200, "estado " + res.status);
+    assert(res.data.indexOf("ID;Producto;Descripción;Precio unitario;Stock;Lotes vigentes;Unidades en lotes") >= 0, "cabecera inesperada");
+    assert(res.data.indexOf("Producto " + MARCA) >= 0, "faltan los productos del catálogo");
+  });
+
+  await prueba("GET /api/exportar/movimientos.csv trae el lote de prueba", async () => {
+    const hoy = sumarDias(0);
+    const res = await api("/api/exportar/movimientos.csv?desde=" + hoy + "&hasta=" + hoy);
+    assert(res.status === 200, "estado " + res.status);
+    assert(res.data.indexOf("ID;Fecha;Tipo;Cantidad;Lote;Producto;Motivo;Empleado") >= 0, "cabecera inesperada");
+    const lotes = await api("/api/lotes");
+    const lote = (lotes.data || []).filter(function (l) { return l.id_lote === loteId; })[0];
+    assert(lote && res.data.indexOf(lote.numero_lote) >= 0, "falta el lote de prueba");
+  });
+
+  // ---------- Página de reportes ----------
+  await prueba("Página de reportes sin sesión redirige a /index.html", async () => {
+    const res = await api("/reportes.html", { cookie: null, redirect: "manual" });
+    assert(res.status === 302, "estado " + res.status);
+    assert(/index\.html$/.test(res.headers.get("location") || ""), "location " + res.headers.get("location"));
+  });
+
+  await prueba("Página de reportes con sesión responde 200", async () => {
+    const res = await api("/reportes.html");
+    assert(res.status === 200, "estado " + res.status);
+    assert(/Reportes de ventas/.test(res.data), "sin el título de reportes");
   });
 
   // ---------- Empleados ----------

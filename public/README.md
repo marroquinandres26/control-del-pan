@@ -19,6 +19,7 @@ Las páginas de `public/` no funcionan abriéndolas como archivo: necesitan el s
 | `lote.html` | Registrar un lote de producción: genera el movimiento de entrada y suma stock |
 | `movimiento.html` | Registrar entradas, salidas, mermas y ajustes por lote, y revisar el historial |
 | `pedido.html` | Registrar clientes (crear, editar y eliminar), armar pedidos de varias líneas, ver el resumen en vivo, **editar o eliminar pedidos pendientes**, entregar o cancelar |
+| `reportes.html` | Ver ventas por período, consumo por producto y ventas por cliente y por día; **descargar CSV** de inventario, pedidos y movimientos |
 | `empleado.html` | Registrar empleados con contraseña cifrada |
 
 ## Estado inicial
@@ -28,6 +29,7 @@ El inventario arranca vacío. Para poder vender hace falta, en este orden:
 2. **Lote** → `lote.html` (es lo que carga el stock real).
 3. **Cliente** → `pedido.html`.
 4. **Pedido** → `pedido.html` (solo consume lotes vigentes, FIFO por vencimiento).
+5. **Reportes** → `reportes.html` (elige el rango y descarga CSV si lo necesitas).
 
 ## Pruebas
 Con el servidor arriba, desde la raíz del proyecto:
@@ -36,7 +38,7 @@ Con el servidor arriba, desde la raíz del proyecto:
 npm test
 ```
 
-Ejecuta 74 pruebas de extremo a extremo (sesión, catálogo, lotes, movimientos, clientes, pedidos y empleados), crea datos temporales `E2E-<timestamp>` y los elimina al terminar.
+Ejecuta 84 pruebas de extremo a extremo (sesión, catálogo, lotes, movimientos, clientes, pedidos, reportes, CSV y empleados), crea datos temporales `E2E-<timestamp>` y los elimina al terminar.
 
 ## Publicación
 La maqueta estática original se publicó en GitHub Pages, pero esta versión con API y sesión requiere un servidor Node (por ejemplo Render, Railway o un VPS) y las variables de entorno configuradas allí.

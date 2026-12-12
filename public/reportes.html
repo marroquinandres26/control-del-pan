@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reportes · Control del Pan</title>
+<link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+<a class="skip" href="#contenido">Saltar al contenido</a>
+<header class="top"><div class="top-in"><a class="brand" href="inventario.html"><img src="img/logo.png" alt="Distribuciones Guerrero"><span>Control del Pan</span></a>
+<button class="menu-btn" type="button" aria-expanded="false" aria-controls="menu">Menú</button></div><nav class="main" id="menu" aria-label="Principal"><ul><li><a href="inventario.html">Inventario</a></li><li><a href="lote.html">Registrar lote</a></li><li><a href="movimiento.html">Movimientos</a></li><li><a href="pedido.html">Pedidos</a></li><li><a href="reportes.html" aria-current="page">Reportes</a></li><li><a href="empleado.html">Empleados</a></li><li><a href="index.html" data-logout>Cerrar sesión</a></li></ul></nav>
+</header>
+<main id="contenido">
+
+<p class="crumb">Inicio › Reportes</p>
+<h1>Reportes de ventas e inventario</h1>
+<p class="lead">Ventas por período, consumo por producto y por cliente. Los pedidos cancelados no suman a las ventas porque su inventario fue repuesto.</p>
+
+<form class="filters" id="form-rango" role="search" novalidate>
+ <div><label for="desde">Desde</label><input id="desde" type="date"></div>
+ <div><label for="hasta">Hasta</label><input id="hasta" type="date"></div>
+ <div class="actions" style="margin-top:0"><button class="btn pri" type="submit">Actualizar</button></div>
+</form>
+
+<div id="error-rango" class="alert" role="alert" hidden><b class="ic" aria-hidden="true">!</b><p><strong>No se pudo cargar el reporte.</strong> <span id="error-rango-txt"></span></p></div>
+<div id="aviso-csv" class="alert" role="status" tabindex="-1" hidden><b class="ic" aria-hidden="true">✓</b><p id="aviso-csv-txt">Descarga generada.</p></div>
+
+<div class="grid k3" id="kpis" aria-live="polite"></div>
+
+<section aria-labelledby="rp">
+ <h2 id="rp">Consumo por producto</h2>
+ <p class="hint">Unidades vendidas y valor facturado en el período seleccionado.</p>
+ <table>
+  <caption class="sr" style="position:absolute;left:-999px">Consumo por producto</caption>
+  <thead><tr><th scope="col">Producto</th><th scope="col">Pedidos</th><th scope="col">Unidades</th><th scope="col">Total</th></tr></thead>
+  <tbody id="cuerpo-productos"></tbody>
+ </table>
+ <ul class="lots" id="lista-productos"></ul>
+ <div id="vacio-productos" class="alert" role="status" hidden><b class="ic" aria-hidden="true">!</b><p><strong>Sin ventas en el período.</strong> Cambia el rango de fechas o registra un pedido.</p></div>
+</section>
+
+<section aria-labelledby="rc">
+ <h2 id="rc">Ventas por cliente</h2>
+ <p class="hint">Clientes ordenados por valor facturado.</p>
+ <table>
+  <caption class="sr" style="position:absolute;left:-999px">Ventas por cliente</caption>
+  <thead><tr><th scope="col">Cliente</th><th scope="col">Documento</th><th scope="col">Pedidos</th><th scope="col">Unidades</th><th scope="col">Total</th></tr></thead>
+  <tbody id="cuerpo-clientes"></tbody>
+ </table>
+ <ul class="lots" id="lista-clientes"></ul>
+ <div id="vacio-clientes" class="alert" role="status" hidden><b class="ic" aria-hidden="true">!</b><p><strong>Sin ventas en el período.</strong> Cambia el rango de fechas o registra un pedido.</p></div>
+</section>
+
+<section aria-labelledby="rd">
+ <h2 id="rd">Ventas por día</h2>
+ <p class="hint">Días con pedidos, del más reciente al más antiguo.</p>
+ <table>
+  <caption class="sr" style="position:absolute;left:-999px">Ventas por día</caption>
+  <thead><tr><th scope="col">Fecha</th><th scope="col">Pedidos</th><th scope="col">Unidades</th><th scope="col">Total</th></tr></thead>
+  <tbody id="cuerpo-dias"></tbody>
+ </table>
+ <ul class="lots" id="lista-dias"></ul>
+ <div id="vacio-dias" class="alert" role="status" hidden><b class="ic" aria-hidden="true">!</b><p><strong>Sin ventas en el período.</strong> Cambia el rango de fechas o registra un pedido.</p></div>
+</section>
+
+<section aria-labelledby="rx">
+ <h2 id="rx">Descargar CSV</h2>
+ <p class="hint">Se abre en Excel. El punto y coma separa las columnas y los textos incluyen acentos.</p>
+ <div class="actions" style="justify-content:flex-start">
+  <button class="btn sec" type="button" data-csv="inventario.csv">Inventario actual</button>
+  <button class="btn sec" type="button" data-csv="pedidos.csv">Pedidos del período</button>
+  <button class="btn sec" type="button" data-csv="movimientos.csv">Movimientos del período</button>
+ </div>
+</section>
+</main>
+<script src="js/app.js"></script>
+<script>
+(function(){
+  var desde = document.getElementById('desde');
+  var hasta = document.getElementById('hasta');
+  var form = document.getElementById('form-rango');
+  var kpis = document.getElementById('kpis');
+  var cuerpoProductos = document.getElementById('cuerpo-productos');
+  var cuerpoClientes = document.getElementById('cuerpo-clientes');
+  var cuerpoDias = document.getElementById('cuerpo-dias');
+  var listaProductos = document.getElementById('lista-productos');
+  var listaClientes = document.getElementById('lista-clientes');
+  var listaDias = document.getElementById('lista-dias');
+  var vacioProductos = document.getElementById('vacio-productos');
+  var vacioClientes = document.getElementById('vacio-clientes');
+  var vacioDias = document.getElementById('vacio-dias');
+  var errorRango = document.getElementById('error-rango');
+  var errorRangoTxt = document.getElementById('error-rango-txt');
+  var avisoCsv = document.getElementById('aviso-csv');
+  var avisoCsvTxt = document.getElementById('aviso-csv-txt');
+
+  function pad(n){ return n < 10 ? '0' + n : '' + n; }
+
+  function hoyISO(){
+    var d = new Date();
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  }
+
+  function inicioMes(){
+    var d = new Date();
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-01';
+  }
+
+  function esc(s){
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){
+      return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+    });
+  }
+
+  function fmtMoney(n){
+    n = Number(n || 0);
+    return '$' + n.toLocaleString('es-CO', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  }
+
+  function fmtFecha(iso){
+    if(!iso) return '—';
+    var p = String(iso).slice(0, 10).split('-');
+    if(p.length !== 3) return String(iso);
+    return p[2] + '/' + p[1] + '/' + p[0];
+  }
+
+  function plural(n, singular, pluralTxt){ return n + ' ' + (n === 1 ? singular : pluralTxt); }
+
+  function tarjeta(etiqueta, valor, unidad){
+    var d = document.createElement('div');
+    d.className = 'card';
+    var l = document.createElement('p');
+    l.className = 'kpi-l';
+    l.textContent = etiqueta;
+    var v = document.createElement('p');
+    v.className = 'kpi';
+    v.textContent = valor;
+    d.appendChild(l);
+    d.appendChild(v);
+    if(unidad){
+      var u = document.createElement('p');
+      u.className = 'kpi-l';
+      u.textContent = unidad;
+      d.appendChild(u);
+    }
+    return d;
+  }
+
+  function fila(celdas){
+    var tr = document.createElement('tr');
+    celdas.forEach(function(txt){
+      var celda = document.createElement('td');
+      celda.textContent = txt;
+      tr.appendChild(celda);
+    });
+    return tr;
+  }
+
+  function itemMovil(titulo, detalle, total){
+    var li = document.createElement('li');
+    var r = document.createElement('div');
+    r.className = 'r';
+    var t = document.createElement('strong');
+    t.textContent = titulo;
+    var v = document.createElement('span');
+    v.textContent = total;
+    r.appendChild(t);
+    r.appendChild(v);
+    li.appendChild(r);
+    var p = document.createElement('p');
+    p.className = 'hint';
+    p.textContent = detalle;
+    li.appendChild(p);
+    return li;
+  }
+
+  function pintar(res){
+    var r = res.resumen || {};
+    kpis.innerHTML = '';
+    kpis.appendChild(tarjeta('Pedidos vendidos', r.vendidos || 0, plural(r.vendidos || 0, 'pedido', 'pedidos')));
+    kpis.appendChild(tarjeta('Unidades vendidas', r.unidades || 0, 'und'));
+    kpis.appendChild(tarjeta('Total facturado', fmtMoney(r.total), 'en el período'));
+    kpis.appendChild(tarjeta('Ticket promedio', fmtMoney(r.ticketPromedio), 'por pedido'));
+    var nota = document.createElement('p');
+    nota.className = 'hint';
+    nota.style.gridColumn = '1 / -1';
+    nota.textContent = 'Pendientes: ' + (r.pendientes || 0) +
+      ' · Entregados: ' + (r.entregados || 0) +
+      ' · Cancelados (no suman): ' + (r.cancelados || 0);
+    kpis.appendChild(nota);
+
+    var prods = res.porProducto || [];
+    cuerpoProductos.innerHTML = '';
+    listaProductos.innerHTML = '';
+    prods.forEach(function(p){
+      cuerpoProductos.appendChild(fila([p.nombre, p.pedidos, p.unidades, fmtMoney(p.total)]));
+      listaProductos.appendChild(itemMovil(
+        p.nombre,
+        plural(p.pedidos, 'pedido', 'pedidos') + ' · ' + plural(p.unidades, 'unidad', 'unidades'),
+        fmtMoney(p.total)
+      ));
+    });
+    vacioProductos.hidden = prods.length > 0;
+
+    var clis = res.porCliente || [];
+    cuerpoClientes.innerHTML = '';
+    listaClientes.innerHTML = '';
+    clis.forEach(function(c){
+      cuerpoClientes.appendChild(fila([c.nombre, c.documento || '—', c.pedidos, c.unidades, fmtMoney(c.total)]));
+      listaClientes.appendChild(itemMovil(
+        c.nombre,
+        (c.documento ? 'Doc. ' + c.documento + ' · ' : '') +
+          plural(c.pedidos, 'pedido', 'pedidos') + ' · ' + plural(c.unidades, 'unidad', 'unidades'),
+        fmtMoney(c.total)
+      ));
+    });
+    vacioClientes.hidden = clis.length > 0;
+
+    var dias = res.porDia || [];
+    cuerpoDias.innerHTML = '';
+    listaDias.innerHTML = '';
+    dias.forEach(function(d){
+      cuerpoDias.appendChild(fila([fmtFecha(d.fecha), d.pedidos, d.unidades, fmtMoney(d.total)]));
+      listaDias.appendChild(itemMovil(
+        fmtFecha(d.fecha),
+        plural(d.pedidos, 'pedido', 'pedidos') + ' · ' + plural(d.unidades, 'unidad', 'unidades'),
+        fmtMoney(d.total)
+      ));
+    });
+    vacioDias.hidden = dias.length > 0;
+  }
+
+  function rangoActual(){
+    return '?desde=' + encodeURIComponent(desde.value) + '&hasta=' + encodeURIComponent(hasta.value);
+  }
+
+  async function cargar(){
+    errorRango.hidden = true;
+    try {
+      var res = await window.api('/reportes' + rangoActual());
+      pintar(res);
+    } catch (e) {
+      errorRangoTxt.textContent = e.message || 'Intenta de nuevo.';
+      errorRango.hidden = false;
+    }
+  }
+
+  form.addEventListener('submit', function(ev){
+    ev.preventDefault();
+    if(!desde.value || !hasta.value){
+      errorRangoTxt.textContent = 'Selecciona las dos fechas.';
+      errorRango.hidden = false;
+      return;
+    }
+    if(desde.value > hasta.value){
+      errorRangoTxt.textContent = 'La fecha inicial no puede ser posterior a la final.';
+      errorRango.hidden = false;
+      return;
+    }
+    cargar();
+  });
+
+  function nombreArchivo(disposicion){
+    var m = /filename="?([^";]+)"?/i.exec(disposicion || '');
+    return m ? m[1] : 'reporte.csv';
+  }
+
+  async function descargarCSV(ruta, boton){
+    var textoOriginal = boton.textContent;
+    boton.disabled = true;
+    boton.textContent = 'Generando…';
+    avisoCsv.hidden = true;
+    try {
+      var res = await fetch('/api/exportar/' + ruta + rangoActual(), { credentials: 'same-origin' });
+      if(res.status === 401){ location.href = 'index.html'; return; }
+      if(!res.ok){
+        var datos = null;
+        try { datos = await res.json(); } catch (err) { datos = null; }
+        throw new Error((datos && datos.mensaje) || 'No se pudo generar el CSV.');
+      }
+      var blob = await res.blob();
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = nombreArchivo(res.headers.get('Content-Disposition'));
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(function(){ URL.revokeObjectURL(url); }, 1500);
+      avisoCsvTxt.textContent = 'Descarga generada: ' + a.download;
+      avisoCsv.hidden = false;
+      avisoCsv.focus();
+    } catch (e) {
+      errorRangoTxt.textContent = e.message || 'No se pudo generar el CSV.';
+      errorRango.hidden = false;
+    } finally {
+      boton.disabled = false;
+      boton.textContent = textoOriginal;
+    }
+  }
+
+  document.querySelectorAll('[data-csv]').forEach(function(btn){
+    btn.addEventListener('click', function(){ descargarCSV(btn.getAttribute('data-csv'), btn); });
+  });
+
+  desde.value = inicioMes();
+  hasta.value = hoyISO();
+  cargar();
+})();
+</script>
+</body>
+</html>

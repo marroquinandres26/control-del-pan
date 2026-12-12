@@ -120,6 +120,74 @@ function hoyISO() {
   return local.toISOString().slice(0, 10);
 }
 
+/** Valida que el texto tenga forma YYYY-MM-DD y sea una fecha real. */
+function fechaISOValida(valor) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(valor || ""))) return false;
+  const [y, m, d] = String(valor).split("-").map(Number);
+  const fecha = new Date(Date.UTC(y, m - 1, d));
+  return fecha.getUTCFullYear() === y && fecha.getUTCMonth() === m - 1 && fecha.getUTCDate() === d;
+}
+
+/** Fecha local (YYYY-MM-DD) de una marca de tiempo ISO devuelta por Supabase. */
+function fechaLocalDe(ts) {
+  if (!ts) return "";
+  const d = new Date(ts);
+  if (isNaN(d.getTime())) return "";
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+}
+
+/**
+ * Normaliza el rango de fechas de reportes y exportaciones.
+ * Por defecto: del primer día del mes actual a hoy. Ambos extremos inclusive.
+ * `inicio` y `fin` son los límites en hora local: [inicio, fin).
+ */
+function rangoReporte(query) {
+  const hoy = hoyISO();
+  const desde = query && query.desde ? String(query.desde) : hoy.slice(0, 8) + "01";
+  const hasta = query && query.hasta ? String(query.hasta) : hoy;
+  if (!fechaISOValida(desde) || !fechaISOValida(hasta)) {
+    return { error: { estado: 400, mensaje: "Las fechas deben tener el formato AAAA-MM-DD." } };
+  }
+  if (desde > hasta) {
+    return { error: { estado: 400, mensaje: "La fecha inicial no puede ser posterior a la final." } };
+  }
+  const [yd, md, dd] = desde.split("-").map(Number);
+  const [yh, mh, dh] = hasta.split("-").map(Number);
+  return {
+    desde,
+    hasta,
+    inicio: new Date(yd, md - 1, dd).toISOString(),
+    fin: new Date(yh, mh - 1, dh + 1).toISOString()
+  };
+}
+
+/** Redondea un monto a dos decimales. */
+function redondear(n) {
+  return Math.round(Number(n || 0) * 100) / 100;
+}
+
+/** Escapa un valor para CSV separado por punto y coma. */
+function csvCampo(valor) {
+  const texto = valor === null || valor === undefined ? "" : String(valor);
+  return /[";\r\n]/.test(texto) ? '"' + texto.replace(/"/g, '""') + '"' : texto;
+}
+
+/** Construye un CSV con BOM (para Excel) y saltos CRLF. */
+function generarCSV(columnas, filas) {
+  const cabecera = columnas.map(c => csvCampo(c.titulo)).join(";");
+  const cuerpo = (filas || []).map(fila =>
+    columnas.map(c => csvCampo(fila[c.campo])).join(";")
+  ).join("\r\n");
+  return "\ufeff" + cabecera + "\r\n" + (cuerpo ? cuerpo + "\r\n" : "");
+}
+
+/** Envía un CSV como descarga. */
+function enviarCSV(res, nombre, contenido) {
+  res.setHeader("Content-Type", "text/csv; charset=utf-8");
+  res.setHeader("Content-Disposition", `attachment; filename="${nombre}"`);
+  res.send(contenido);
+}
+
 /**
  * Disponibilidad vendible por producto: suma el saldo de sus lotes vigentes
  * (fecha_vencimiento >= hoy). Devuelve un Map id_producto ->
@@ -164,6 +232,7 @@ const PAGINAS_PROTEGIDAS = [
   "/lote.html",
   "/movimiento.html",
   "/pedido.html",
+  "/reportes.html",
   "/empleado.html",
   "/error.html"
 ];
@@ -1761,6 +1830,344 @@ app.patch("/api/pedidos/:id/estado", requireAuth, async (req, res) => {
     } catch (e) {
       // Compensación de mejor esfuerzo.
     }
+    res.status(500).json({ mensaje: err.message });
+  }
+});
+
+/** ==================== REPORTES Y EXPORTACIÓN ==================== */
+
+/** Campos de pedido usados por los reportes (cliente, líneas y factura). */
+const PEDIDO_REPORTE_SELECT = `
+  id_pedido,
+  fecha_pedido,
+  fecha_entrega,
+  estado,
+  id_cliente,
+  cliente:cliente!id_cliente (
+    id_cliente,
+    nombre,
+    documento
+  ),
+  detalle_pedido (
+    cantidad,
+    precio_unitario,
+    id_producto,
+    producto:producto!id_producto (
+      id_producto,
+      nombre
+    )
+  ),
+  factura (
+    total
+  )
+`;
+
+/** Toma el primer elemento cuando Supabase devuelve una relación como arreglo. */
+function uno(valor) {
+  return Array.isArray(valor) ? valor[0] : valor;
+}
+
+/**
+ * Agrega los pedidos de un período en resumen, por día, por producto y por
+ * cliente. Los pedidos cancelados se cuentan aparte y no suman a las ventas
+ * (su inventario fue repuesto).
+ */
+function agregarReportes(pedidos) {
+  const resumen = {
+    pedidos: 0,
+    vendidos: 0,
+    pendientes: 0,
+    entregados: 0,
+    cancelados: 0,
+    unidades: 0,
+    total: 0,
+    ticketPromedio: 0
+  };
+  const dias = new Map();
+  const productos = new Map();
+  const clientes = new Map();
+
+  for (const p of pedidos || []) {
+    resumen.pedidos += 1;
+    if (p.estado === "cancelado") {
+      resumen.cancelados += 1;
+      continue;
+    }
+    if (p.estado === "entregado") resumen.entregados += 1;
+    else if (p.estado === "pendiente") resumen.pendientes += 1;
+    resumen.vendidos += 1;
+
+    const lineas = Array.isArray(p.detalle_pedido) ? p.detalle_pedido : [];
+    const factura = uno(p.factura);
+    const totalPedido = factura && factura.total != null
+      ? Number(factura.total)
+      : lineas.reduce((s, l) => s + Number(l.cantidad || 0) * Number(l.precio_unitario || 0), 0);
+    const unidadesPedido = lineas.reduce((s, l) => s + Number(l.cantidad || 0), 0);
+
+    resumen.unidades += unidadesPedido;
+    resumen.total += totalPedido;
+
+    const dia = fechaLocalDe(p.fecha_pedido);
+    const d = dias.get(dia) || { fecha: dia, pedidos: 0, unidades: 0, total: 0 };
+    d.pedidos += 1;
+    d.unidades += unidadesPedido;
+    d.total += totalPedido;
+    dias.set(dia, d);
+
+    const cliente = uno(p.cliente);
+    if (cliente) {
+      const c = clientes.get(cliente.id_cliente) || {
+        id_cliente: cliente.id_cliente,
+        nombre: cliente.nombre,
+        documento: cliente.documento,
+        pedidos: 0,
+        unidades: 0,
+        total: 0
+      };
+      c.pedidos += 1;
+      c.unidades += unidadesPedido;
+      c.total += totalPedido;
+      clientes.set(cliente.id_cliente, c);
+    }
+
+    for (const linea of lineas) {
+      const prod = uno(linea.producto);
+      const clave = prod ? prod.id_producto : linea.id_producto;
+      const reg = productos.get(clave) || {
+        id_producto: clave,
+        nombre: prod ? prod.nombre : "Producto " + linea.id_producto,
+        pedidos: 0,
+        unidades: 0,
+        total: 0,
+        _pedidos: new Set()
+      };
+      reg.unidades += Number(linea.cantidad || 0);
+      reg.total += Number(linea.cantidad || 0) * Number(linea.precio_unitario || 0);
+      reg._pedidos.add(p.id_pedido);
+      productos.set(clave, reg);
+    }
+  }
+
+  resumen.total = redondear(resumen.total);
+  resumen.ticketPromedio = resumen.vendidos ? redondear(resumen.total / resumen.vendidos) : 0;
+
+  const listaProductos = Array.from(productos.values()).map(r => {
+    const { _pedidos, ...resto } = r;
+    return { ...resto, pedidos: _pedidos.size, total: redondear(resto.total) };
+  });
+
+  return {
+    resumen,
+    porDia: Array.from(dias.values())
+      .map(d => ({ ...d, total: redondear(d.total) }))
+      .sort((a, b) => (a.fecha < b.fecha ? 1 : -1)),
+    porProducto: listaProductos.sort((a, b) => b.unidades - a.unidades),
+    porCliente: Array.from(clientes.values())
+      .map(c => ({ ...c, total: redondear(c.total) }))
+      .sort((a, b) => b.total - a.total)
+  };
+}
+
+/** Reporte de ventas por período, producto y cliente. */
+app.get("/api/reportes", requireAuth, async (req, res) => {
+  try {
+    const rango = rangoReporte(req.query);
+    if (rango.error) {
+      return res.status(rango.error.estado).json({ mensaje: rango.error.mensaje });
+    }
+
+    const { data, error } = await supabase
+      .from("pedido")
+      .select(PEDIDO_REPORTE_SELECT)
+      .gte("fecha_pedido", rango.inicio)
+      .lt("fecha_pedido", rango.fin)
+      .order("fecha_pedido", { ascending: false });
+    if (error) throw error;
+
+    res.json({
+      rango: { desde: rango.desde, hasta: rango.hasta },
+      ...agregarReportes(data)
+    });
+  } catch (err) {
+    res.status(500).json({ mensaje: err.message });
+  }
+});
+
+/** CSV de inventario: producto, stock, precio y unidades en lotes vigentes. */
+app.get("/api/exportar/inventario.csv", requireAuth, async (req, res) => {
+  try {
+    const hoy = hoyISO();
+
+    const { data: productos, error } = await supabase
+      .from("producto")
+      .select("id_producto, nombre, descripcion, precio, stock")
+      .order("nombre", { ascending: true });
+    if (error) throw error;
+
+    const { data: lotes, error: errLotes } = await supabase
+      .from("lote")
+      .select("id_lote, id_producto, cantidad, fecha_vencimiento")
+      .gte("fecha_vencimiento", hoy);
+    if (errLotes) throw errLotes;
+
+    const { data: movs, error: errMov } = await supabase
+      .from("movimiento")
+      .select("id_lote, tipo, cantidad, motivo")
+      .order("id_movimiento", { ascending: true });
+    if (errMov) throw errMov;
+
+    const porProducto = new Map();
+    for (const lote of lotes || []) {
+      const disp = calcularDisponible(lote, movs || []);
+      if (disp <= 0) continue;
+      const reg = porProducto.get(lote.id_producto) || { lotes: 0, unidades: 0 };
+      reg.lotes += 1;
+      reg.unidades += disp;
+      porProducto.set(lote.id_producto, reg);
+    }
+
+    const filas = (productos || []).map(p => {
+      const r = porProducto.get(p.id_producto) || { lotes: 0, unidades: 0 };
+      return {
+        id_producto: p.id_producto,
+        nombre: p.nombre,
+        descripcion: p.descripcion || "",
+        precio: Number(p.precio || 0),
+        stock: Number(p.stock || 0),
+        lotes_vigentes: r.lotes,
+        unidades_en_lotes: r.unidades
+      };
+    });
+
+    const csv = generarCSV([
+      { titulo: "ID", campo: "id_producto" },
+      { titulo: "Producto", campo: "nombre" },
+      { titulo: "Descripción", campo: "descripcion" },
+      { titulo: "Precio unitario", campo: "precio" },
+      { titulo: "Stock", campo: "stock" },
+      { titulo: "Lotes vigentes", campo: "lotes_vigentes" },
+      { titulo: "Unidades en lotes", campo: "unidades_en_lotes" }
+    ], filas);
+
+    enviarCSV(res, `inventario-${hoy}.csv`, csv);
+  } catch (err) {
+    res.status(500).json({ mensaje: err.message });
+  }
+});
+
+/** CSV de pedidos del período con cliente, estado, unidades y total. */
+app.get("/api/exportar/pedidos.csv", requireAuth, async (req, res) => {
+  try {
+    const rango = rangoReporte(req.query);
+    if (rango.error) {
+      return res.status(rango.error.estado).json({ mensaje: rango.error.mensaje });
+    }
+
+    const { data, error } = await supabase
+      .from("pedido")
+      .select(`
+        id_pedido,
+        fecha_pedido,
+        fecha_entrega,
+        estado,
+        cliente:cliente!id_cliente (nombre, documento),
+        detalle_pedido (cantidad),
+        factura (total)
+      `)
+      .gte("fecha_pedido", rango.inicio)
+      .lt("fecha_pedido", rango.fin)
+      .order("fecha_pedido", { ascending: true });
+    if (error) throw error;
+
+    const filas = (data || []).map(p => {
+      const cliente = uno(p.cliente);
+      const factura = uno(p.factura);
+      const lineas = Array.isArray(p.detalle_pedido) ? p.detalle_pedido : [];
+      return {
+        id_pedido: p.id_pedido,
+        fecha: fechaLocalDe(p.fecha_pedido),
+        cliente: cliente ? cliente.nombre : "",
+        documento: cliente ? cliente.documento : "",
+        entrega: p.fecha_entrega || "",
+        estado: p.estado,
+        unidades: lineas.reduce((s, l) => s + Number(l.cantidad || 0), 0),
+        total: redondear(factura ? factura.total : 0)
+      };
+    });
+
+    const csv = generarCSV([
+      { titulo: "ID", campo: "id_pedido" },
+      { titulo: "Fecha", campo: "fecha" },
+      { titulo: "Cliente", campo: "cliente" },
+      { titulo: "Documento", campo: "documento" },
+      { titulo: "Entrega", campo: "entrega" },
+      { titulo: "Estado", campo: "estado" },
+      { titulo: "Unidades", campo: "unidades" },
+      { titulo: "Total", campo: "total" }
+    ], filas);
+
+    enviarCSV(res, `pedidos-${rango.desde}-a-${rango.hasta}.csv`, csv);
+  } catch (err) {
+    res.status(500).json({ mensaje: err.message });
+  }
+});
+
+/** CSV de movimientos del período con lote, producto y responsable. */
+app.get("/api/exportar/movimientos.csv", requireAuth, async (req, res) => {
+  try {
+    const rango = rangoReporte(req.query);
+    if (rango.error) {
+      return res.status(rango.error.estado).json({ mensaje: rango.error.mensaje });
+    }
+
+    const { data, error } = await supabase
+      .from("movimiento")
+      .select(`
+        id_movimiento,
+        tipo,
+        cantidad,
+        motivo,
+        fecha,
+        lote:lote!id_lote (
+          numero_lote,
+          producto:producto!id_producto (nombre)
+        ),
+        empleado:empleado!id_empleado (nombres, apellidos)
+      `)
+      .gte("fecha", rango.inicio)
+      .lt("fecha", rango.fin)
+      .order("fecha", { ascending: true });
+    if (error) throw error;
+
+    const filas = (data || []).map(m => {
+      const lote = uno(m.lote);
+      const prod = lote ? uno(lote.producto) : null;
+      const emp = uno(m.empleado);
+      return {
+        id_movimiento: m.id_movimiento,
+        fecha: fechaLocalDe(m.fecha),
+        tipo: m.tipo,
+        cantidad: Number(m.cantidad || 0),
+        lote: lote ? lote.numero_lote : "",
+        producto: prod ? prod.nombre : "",
+        motivo: m.motivo || "",
+        empleado: emp ? `${emp.nombres} ${emp.apellidos}`.trim() : ""
+      };
+    });
+
+    const csv = generarCSV([
+      { titulo: "ID", campo: "id_movimiento" },
+      { titulo: "Fecha", campo: "fecha" },
+      { titulo: "Tipo", campo: "tipo" },
+      { titulo: "Cantidad", campo: "cantidad" },
+      { titulo: "Lote", campo: "lote" },
+      { titulo: "Producto", campo: "producto" },
+      { titulo: "Motivo", campo: "motivo" },
+      { titulo: "Empleado", campo: "empleado" }
+    ], filas);
+
+    enviarCSV(res, `movimientos-${rango.desde}-a-${rango.hasta}.csv`, csv);
+  } catch (err) {
     res.status(500).json({ mensaje: err.message });
   }
 });

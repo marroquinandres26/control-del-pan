@@ -7,13 +7,14 @@ Express + Supabase inventory system for a burger bun distributor. Serves static 
 - Inventory reset: 0 lotes, 0 movimientos, 0 pedidos, 0 clientes. All products have `stock: 0`.
 - Catalog seeded with 3 products at `precio: 7200` COP: Hamburguesa Artesanal (23), Hamburguesa Brioche (24), Hamburguesa Ajonjolí Negro (25).
 - Products can be created and edited from `inventario.html` (name, description, price). Stock only changes through lotes and movements.
-- See `docs/PROCESOS.md` §14 for the end-to-end walkthrough starting from an empty database.
+- Sales reports and CSV exports live in `reportes.html` (`GET /api/reportes`, `GET /api/exportar/*.csv`).
+- See `docs/PROCESOS.md` §15 for the end-to-end walkthrough starting from an empty database.
 
 ## Key Commands
 ```bash
 npm install          # install deps (express, @supabase/supabase-js, dotenv)
 npm start            # runs: node server.js → http://localhost:3000
-npm test             # E2E suite against the running server (creates and cleans temp data)
+npm test             # E2E suite (84 checks) against the running server (creates and cleans temp data)
 ```
 
 ## Environment Setup (required before running)
@@ -100,6 +101,10 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 | PATCH | `/api/pedidos/:id` | sesión | Edit a `pendiente` order (same body as POST). Restores previous allocation, marks old salidas `(anulado)`, reallocates FIFO and updates detail/factura; compensates on failure |
 | DELETE | `/api/pedidos/:id` | sesión | Delete a `pendiente` order: restores lot inventory and stock, removes factura/detalle/pedido. `409` for entregado/cancelado |
 | PATCH | `/api/pedidos/:id/estado` | sesión | Change pending order to `entregado` or `cancelado`. Cancelling restores lot inventory and product stock |
+| GET | `/api/reportes` | sesión | Sales summary for `?desde=AAAA-MM-DD&hasta=AAAA-MM-DD` (defaults to current month): `resumen`, `porDia`, `porProducto`, `porCliente`. Cancelled orders counted but excluded from totals; invalid/inverted dates → `400` |
+| GET | `/api/exportar/inventario.csv` | sesión | CSV of products: price, stock, valid lots and units in lots. UTF-8 BOM, `;` separator |
+| GET | `/api/exportar/pedidos.csv` | sesión | CSV of orders in the date range: cliente, documento, entrega, estado, unidades, total |
+| GET | `/api/exportar/movimientos.csv` | sesión | CSV of movements in the date range: lote, producto, motivo, empleado |
 | POST | `/api/empleados` | sesión | Create employee with bcrypt password. Body `{nombres, apellidos, cedula, fecha_nacimiento, correo, cargo|id_cargo, clave}` |
 
 **Error format**: `{ "mensaje": "..." }` with status 400 (client), 401 (no auth), 404 (not found), 409 (conflict), 429 (too many login attempts), or 500 (server).
@@ -112,11 +117,12 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 - `lote.html` — **register lote with full traceability** → POST `/api/lotes` (loads products from GET `/api/productos`, auto-generates lote number, validates dates)
 - `movimiento.html` — **real movements**: loads lotes from GET `/api/lotes`, posts to POST `/api/movimientos`, shows stock + lot available and the movement history
 - `pedido.html` — **real orders**: loads clients/products/lotes, multi-line order, live summary card, FIFO lot discount, factura, edit/delete pending orders, history with estado actions
+- `reportes.html` — **reports and CSV**: date-range filter, sales KPIs, tables by product/client/day, downloads inventario/pedidos/movimientos CSV (blob fetch, redirects on 401)
 - `empleado.html` — **register employee with password** → POST `/api/empleados`
 - `js/app.js` — shared: `window.api(path, opts)` helper (redirects to login on 401 except `/login`), form validation (`data-rules`), accessible menu, `[data-logout]` handler
 
 ## Architecture Notes
-- **Procesos documentados**: `docs/PROCESOS.md` describe el flujo completo de auth, lotes, movimientos, clientes, pedidos, panel y empleados, con validaciones, compensaciones y deuda técnica.
+- **Procesos documentados**: `docs/PROCESOS.md` describe el flujo completo de auth, lotes, movimientos, clientes, pedidos, reportes, panel y empleados, con validaciones, compensaciones y deuda técnica.
 - **CommonJS** (`"type": "commonjs"` in package.json) — use `require`, not `import`
 - **Express 5** — `app.use(express.json())` built-in body parser
 - **Supabase client** singleton at module level
@@ -126,6 +132,7 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 - **Movements ledger**: `POST /api/movimientos` updates `producto.stock` **and** inserts into `movimiento` (with compensation if the insert fails). `POST /api/lotes` also inserts an `entrada` movement (`Producción del lote ...`). Lot availability is rebuilt from movements (`calcularDisponible`): entrada +, salida/merma −, ajuste = absolute. Legacy lotes without history fall back to `lote.cantidad`.
 - **Orders**: `POST /api/pedidos` sells only from **valid lots** (`fecha_vencimiento >= today`) using FIFO by expiration. Each allocation creates a `salida` movement (`Pedido #<id> · <cliente>`), updates `producto.stock`, writes `detalle_pedido` and `factura`, and compensates on failure. `PATCH /api/pedidos/:id` edits a pending order by restoring its active salidas (entradas `Edición del pedido #<id>`), marking them `(anulado)` and reallocating; `DELETE /api/pedidos/:id` reverses and removes a pending order. `PATCH /api/pedidos/:id/estado` only accepts `entregado`/`cancelado` from `pendiente`; cancelling finds the order's active salida movements by that motivo prefix and creates matching `entrada` movements to restore lot availability and stock.
 - **Legacy endpoint**: `PATCH /api/productos/:id/stock` still exists but does **not** write a movement. `movimiento.html` no longer uses it; prefer `POST /api/movimientos` for auditable changes.
+- **Reports/CSV**: `rangoReporte()` validates `desde`/`hasta` (local-day boundaries `[desde, hasta+1)`), `agregarReportes()` aggregates in memory (cancelled orders excluded from totals), and `generarCSV()`/`enviarCSV()` produce UTF-8 BOM CSVs with `;`. Unit availability in the inventory CSV reuses `calcularDisponible()`.
 
 ## Common Gotchas
 1. **Missing `stock` column** → PATCH returns 500 with SQL to fix

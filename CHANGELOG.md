@@ -607,7 +607,7 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 
 ### [Modificado]
 - **`tests/e2e.js`** — cuatro pruebas nuevas: `DELETE` sin sesión (`401`), producto inexistente (`404`), eliminación de producto sin historial (`200`) y bloqueo de producto con lotes (`409`).
-- **`docs/PROCESOS.md`** — sección 8.4 “Eliminación”, matriz de endpoints y límites actualizados.
+- **`docs/PROCESOS.md`** — sección 9.4 “Eliminación”, matriz de endpoints y límites actualizados.
 - **`AGENTS.md`** — endpoint `DELETE` documentado.
 
 ### [Validación realizada]
@@ -665,6 +665,36 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 
 ---
 
+## [v0.1.20] — 2026-12-12 — Reportes por período y exportación CSV
+
+### [Agregado]
+- **`GET /api/reportes?desde&hasta`** — resume las ventas del período:
+  - `resumen`: pedidos, vendidos, pendientes, entregados, cancelados, unidades, total y ticket promedio.
+  - `porProducto`: unidades y valor facturado por producto (pedidos distintos, no líneas).
+  - `porCliente`: pedidos, unidades y total por cliente.
+  - `porDia`: ventas agrupadas por la fecha local del servidor.
+  - Sin parámetros usa el mes en curso; fechas inválidas o un rango invertido responden `400`.
+  - Los pedidos **cancelados** se informan aparte y no suman a las ventas.
+- **`GET /api/exportar/inventario.csv`** — producto, descripción, precio, stock, lotes vigentes y unidades en lotes.
+- **`GET /api/exportar/pedidos.csv?desde&hasta`** — pedidos del período con cliente, documento, entrega, estado, unidades y total.
+- **`GET /api/exportar/movimientos.csv?desde&hasta`** — movimientos con lote, producto, motivo y empleado.
+  - Los tres CSV usan separador `;`, BOM UTF-8 (tildes y eñes en Excel), saltos CRLF y `Content-Disposition: attachment` con nombre fechado.
+- **`public/reportes.html`** — filtro de fechas, tarjetas de resumen, tablas de consumo por producto, ventas por cliente y por día, y botones de descarga CSV. Incluye tarjetas equivalentes para móvil y redirige al login si la sesión expiró durante la descarga.
+- **Navegación** — enlace **Reportes** en todas las páginas internas.
+
+### [Modificado]
+- **`server.js`** — helpers reutilizables `rangoReporte()`, `fechaISOValida()`, `fechaLocalDe()`, `redondear()`, `generarCSV()` y `enviarCSV()`; la página `reportes.html` se suma al guard de sesión.
+- **`tests/e2e.js`** — 10 pruebas nuevas: reportes sin sesión, fechas inválidas, rango invertido, agregación con deltas verificables, CSV sin sesión, cabeceras y BOM, pedido y lote presentes en los CSV, y protección de la página.
+- **`public/README.md`**, **`docs/PROCESOS.md`** y **`AGENTS.md`** — sección de reportes, matriz de endpoints y documentación del formato CSV.
+
+### [Validación realizada]
+- `npm test` → **84/84 pruebas correctas**; los conteos iniciales y finales coinciden y los datos temporales se eliminan.
+- Los cuatro endpoints responden `401` sin sesión y `400` con fechas inválidas.
+- Los CSV verificados: content-type `text/csv`, BOM `EF BB BF`, cabecera en español y datos del período.
+- Scripts inline de las seis páginas compilan sin errores.
+
+---
+
 ## [v0.2.0] — 2026-12-11 — Próximos pasos (actualizado)
 
 ### [Estado del sistema]
@@ -675,10 +705,11 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 - Movimientos auditables por lote (`entrada`, `salida`, `merma`, `ajuste`).
 - Clientes y pedidos con FIFO por vencimiento, factura, entrega y cancelación con reposición.
 - Pedidos pendientes editables y eliminables con recálculo de inventario.
+- Reportes de ventas por período, producto, cliente y día, con exportación CSV de inventario, pedidos y movimientos.
 - Login con límite de 3 intentos fallidos (bloqueo de 15 min) y sesión de 1 h por inactividad.
 - Panel con KPIs, alertas de vencimiento, estado por producto y aviso de desfase.
 - Empleados con contraseña cifrada.
-- Suite E2E de **74 pruebas** ejecutable con `npm test`, con datos temporales y limpieza automática.
+- Suite E2E de **84 pruebas** ejecutable con `npm test`, con datos temporales y limpieza automática.
 - Inventario reiniciado: 0 lotes y 0 movimientos. Catálogo: 3 productos a 7200 COP con stock 0.
 
 ### [Pendiente] — Prioridad alta
@@ -687,10 +718,9 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 
 ### [Pendiente] — Prioridad media
 - [ ] Filtros y paginación del lado del servidor para lotes, movimientos y pedidos.
-- [ ] Exportar inventario y pedidos a CSV.
+- [ ] Gráficas y comparación entre períodos en los reportes.
 
 ### [Pendiente] — Prioridad baja
-- [ ] Reportes de consumo por producto y por cliente.
 - [ ] Token anti-CSRF.
 - [ ] Respaldo y restauración de datos desde la app.
 
@@ -721,6 +751,7 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 | 2026-12-12 | Andres | **Clientes editables y eliminables** (`PATCH`/`DELETE /api/clientes/:id`) con lista de gestión en `pedido.html` y 9 pruebas nuevas | `server.js`, `public/pedido.html`, `public/css/styles.css`, `tests/e2e.js` | ✅ Hecho |
 | 2026-12-12 | Andres | **Pedidos editables y eliminables** (`PATCH`/`DELETE /api/pedidos/:id`) con recálculo FIFO, auditoría y 13 pruebas nuevas | `server.js`, `public/pedido.html`, `tests/e2e.js` | ✅ Hecho |
 | 2026-12-12 | Andres | **Sesión de 1 h por inactividad** (`rolling`) y **bloqueo de login tras 3 intentos** (15 min, `429`), con 2 pruebas nuevas | `server.js`, `tests/e2e.js` | ✅ Hecho |
+| 2026-12-12 | Andres | **Reportes por período y exportación CSV** (inventario, pedidos y movimientos) con página `reportes.html` y 10 pruebas nuevas | `server.js`, `public/reportes.html`, `public/*.html`, `tests/e2e.js` | ✅ Hecho |
 | — | — | *(Pendiente)* Pruebas unitarias con Jest + Supertest | `tests/` | ⏳ Pendiente |
 | — | — | *(Pendiente)* Commit y subida de los cambios | Git | ⏳ Pendiente |
 
@@ -772,11 +803,14 @@ Cada vez que realicen un cambio en el proyecto, agreguen una entrada nueva **al 
 - [x] **`GET/POST /api/pedidos` con FIFO, factura y detalle**
 - [x] **`PATCH/DELETE /api/pedidos/:id`** edita o elimina pendientes con recálculo de inventario
 - [x] **`PATCH /api/pedidos/:id/estado` entrega o cancela (con reposición)**
+- [x] **`GET /api/reportes`** con resumen, por producto, por cliente y por día
+- [x] **`GET /api/exportar/inventario.csv`, `pedidos.csv` y `movimientos.csv`** con BOM y separador `;`
 - [x] **`POST /api/empleados` con contraseña cifrada**
 - [x] Frontend: `inventario.html` con KPIs, alertas, lotes, productos, alta y edición
 - [x] **Frontend: `lote.html` registra lote → `POST /api/lotes`**
 - [x] **Frontend: `movimiento.html` usa `POST /api/movimientos` (auditado)**
 - [x] **Frontend: `pedido.html` con resumen en vivo, alta/edición de cliente, pedidos editables y acciones de estado**
+- [x] **Frontend: `reportes.html` con filtro de fechas, tablas de ventas y descarga CSV**
 - [x] **Frontend: `empleado.html` → `POST /api/empleados`**
 - [x] Variables de entorno en `.env` (no commiteado): `SUPABASE_URL`, `SUPABASE_KEY`, `SESSION_SECRET`, `PORT`
 - [x] Tablas `producto`, `categoria`, `lote`, `movimiento`, `cliente`, `pedido`, `detalle_pedido`, `factura`, `empleado`, `cargo`
@@ -786,7 +820,7 @@ Cada vez que realicen un cambio en el proyecto, agreguen una entrada nueva **al 
 - [x] **Páginas internas y API protegidas sin sesión (401 / redirect)**
 - [x] **Sesión de 1 h por inactividad y bloqueo de login tras 3 intentos**
 - [x] Documentación en `CHANGELOG.md`, `docs/PROCESOS.md` y `public/README.md`
-- [x] Pruebas E2E con `npm test` (74 pruebas, datos temporales y limpieza)
+- [x] Pruebas E2E con `npm test` (84 pruebas, datos temporales y limpieza)
 - [ ] Pruebas unitarias con Jest + Supertest
 - [ ] Commit y subida al repositorio (`git add .` + `git commit`)
 

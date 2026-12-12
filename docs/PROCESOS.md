@@ -394,12 +394,81 @@ En la interfaz, **Eliminar** pide confirmación y avisa que el inventario se rep
 
 ---
 
-## 7. Proceso: panel de inventario y alertas
+## 7. Proceso: reportes y exportación CSV
 
 ### 7.1 Objetivo
+
+Resumir las ventas de un período por producto, cliente y día, y permitir descargar inventario, pedidos y movimientos en CSV para Excel o contabilidad.
+
+### 7.2 Rango de fechas
+
+`GET /api/reportes?desde=AAAA-MM-DD&hasta=AAAA-MM-DD`
+
+| Caso | Resultado |
+|---|---|
+| Sin parámetros | Primer día del mes actual → hoy |
+| Fecha con formato inválido | `400` “Las fechas deben tener el formato AAAA-MM-DD.” |
+| `desde > hasta` | `400` “La fecha inicial no puede ser posterior a la final.” |
+| Rango válido | `200` con el reporte |
+
+El filtro se aplica sobre `pedido.fecha_pedido` con el día local del servidor: `[desde 00:00, hasta+1 00:00)`. Así el día “hasta” se incluye completo.
+
+### 7.3 Agregaciones
+
+| Bloque | Contenido |
+|---|---|
+| `resumen` | `pedidos`, `vendidos`, `pendientes`, `entregados`, `cancelados`, `unidades`, `total`, `ticketPromedio` |
+| `porDia` | `fecha`, `pedidos`, `unidades`, `total` (más reciente primero) |
+| `porProducto` | `id_producto`, `nombre`, `pedidos`, `unidades`, `total` (ordenado por unidades) |
+| `porCliente` | `id_cliente`, `nombre`, `documento`, `pedidos`, `unidades`, `total` (ordenado por total) |
+
+Reglas:
+
+- Los pedidos **cancelados** cuentan en `resumen.cancelados` y `resumen.pedidos`, pero **no** suman a unidades, total, producto, cliente ni día: su inventario fue repuesto.
+- `pedidos` de cada producto son pedidos distintos, no líneas.
+- `ticketPromedio = total / vendidos`, redondeado a 2 decimales.
+- Si un pedido no tiene factura se usa `Σ cantidad × precio_unitario` del detalle.
+
+### 7.4 Exportación CSV
+
+| Endpoint | Contenido |
+|---|---|
+| `GET /api/exportar/inventario.csv` | Producto, descripción, precio, stock, lotes vigentes y unidades en lotes |
+| `GET /api/exportar/pedidos.csv?desde&hasta` | Pedidos del período con cliente, entrega, estado, unidades y total |
+| `GET /api/exportar/movimientos.csv?desde&hasta` | Movimientos del período con lote, producto, motivo y empleado |
+
+Detalles del formato:
+
+- Separador `;` para que Excel en español no mezcle columnas.
+- BOM UTF-8 al inicio para conservar tildes y eñes.
+- Saltos CRLF y comillas dobles cuando el valor contiene `;`, comillas o saltos de línea.
+- `Content-Disposition: attachment` con nombre fechado (`pedidos-2026-12-01-a-2026-12-31.csv`).
+- Los tres exigen sesión (`401` sin ella); los dos últimos validan el mismo rango que el reporte.
+
+> `calcularDisponible()` también se usa aquí: “unidades en lotes” es la suma del saldo de lotes vigentes, no `producto.stock`.
+
+### 7.5 Interfaz `reportes.html`
+
+- Filtro desde/hasta (por defecto, mes en curso) y botón **Actualizar**.
+- Tarjetas: pedidos vendidos, unidades, total facturado y ticket promedio.
+- Tablas de consumo por producto, ventas por cliente y ventas por día, con tarjetas equivalentes en móvil.
+- Botones **Inventario actual**, **Pedidos del período** y **Movimientos del período** que descargan el CSV con la sesión activa; si expiró, redirigen al login.
+- Los pedidos cancelados se informan aparte, sin sumar a las ventas.
+
+### 7.6 Decisiones y deuda
+
+- Los reportes se calculan en el servidor sobre todos los pedidos del rango; con volúmenes grandes convendría una vista SQL o consultas agregadas.
+- No hay paginación: el reporte devuelve todo el período y el CSV tampoco tiene límite, a diferencia de `GET /api/pedidos` (200).
+- Los días se agrupan por la fecha local del servidor, no por la zona horaria del cliente.
+
+---
+
+## 8. Proceso: panel de inventario y alertas
+
+### 8.1 Objetivo
 Mostrar el estado real del inventario por lote, alertar vencimientos (RF-03) y evidenciar desfases entre `producto.stock` y los lotes.
 
-### 7.2 Fuentes de datos
+### 8.2 Fuentes de datos
 
 `public/inventario.html` carga en paralelo:
 
@@ -408,7 +477,7 @@ Mostrar el estado real del inventario por lote, alertar vencimientos (RF-03) y e
 
 El cálculo de vencimientos se hace en el cliente; no hay endpoint adicional.
 
-### 7.3 Clasificación por vencimiento
+### 8.3 Clasificación por vencimiento
 
 ```
 dias = redondear((fecha_vencimiento 00:00 local − hoy 00:00 local) / 86400000)
@@ -418,7 +487,7 @@ dias < 0        → Vencido
 dias > 3        → Vigente
 ```
 
-### 7.4 Indicadores
+### 8.4 Indicadores
 
 | Indicador | Cálculo |
 |---|---|
@@ -426,13 +495,13 @@ dias > 3        → Vigente
 | Lotes vigentes | Cantidad de lotes no vencidos con unidades |
 | Por vencer (≤ 3 días) | Cantidad de lotes vigentes que vencen en 0 a 3 días |
 
-### 7.5 Alertas
+### 8.5 Alertas
 
 - Si hay lotes por vencer: avisa cuántos y pide priorizar el despacho.
 - Si hay lotes vencidos con unidades: avisa cuántos y sugiere registrarlos como merma.
 - Si no hay ninguno: la alerta se oculta (no se muestra texto de maqueta).
 
-### 7.6 Aviso de desfase
+### 8.6 Aviso de desfase
 
 El panel compara, por producto:
 
@@ -442,19 +511,19 @@ producto.stock  vs.  Σ disponible de sus lotes
 
 Si no coinciden, muestra un aviso con hasta tres productos y sus dos valores. No corrige nada automáticamente: solo evita vender sobre datos inconsistentes y obliga a revisar el conteo físico.
 
-### 7.7 Listado de lotes
+### 8.7 Listado de lotes
 
 Se muestran los lotes con unidades disponibles, ordenados por fecha de vencimiento, con lote, producto, disponible, vencimiento e insignia de estado. En escritorio es una tabla; en móvil, tarjetas.
 
 ---
 
-## 8. Proceso: catálogo de productos
+## 9. Proceso: catálogo de productos
 
-### 8.1 Objetivo
+### 9.1 Objetivo
 
 Mantener el catálogo (nombre, descripción y precio) separado del inventario: crear o editar un producto **no** mueve stock.
 
-### 8.2 Creación
+### 9.2 Creación
 
 `POST /api/productos` con `{ nombre, descripcion, precio, id_categoria?, stock? }`.
 
@@ -466,7 +535,7 @@ Mantener el catálogo (nombre, descripción y precio) separado del inventario: c
 
 Desde el panel, **Nuevo producto** envía siempre `stock: 0`: el inventario entra después registrando un lote, para no crear desfases.
 
-### 8.3 Edición
+### 9.3 Edición
 
 `PATCH /api/productos/:id` con `{ nombre?, descripcion?, precio? }`. Solo actualiza los campos enviados y **nunca** modifica `stock`.
 
@@ -480,7 +549,7 @@ Desde el panel, **Nuevo producto** envía siempre `stock: 0`: el inventario entr
 
 En `inventario.html` la edición está en la columna **Acciones → Editar** (tabla y tarjetas móviles): abre un diálogo con nombre, precio y descripción, guarda con `PATCH` y recarga el panel.
 
-### 8.4 Eliminación
+### 9.4 Eliminación
 
 `DELETE /api/productos/:id` solo borra productos **sin historial**: si tiene lotes o aparece en pedidos, responde `409` para no romper la trazabilidad.
 
@@ -493,20 +562,20 @@ En `inventario.html` la edición está en la columna **Acciones → Editar** (ta
 
 En el panel, la columna **Acciones** incluye **Eliminar**, que pide confirmación con el nombre del producto antes de llamar a la API.
 
-### 8.5 Presentación
+### 9.5 Presentación
 
 - El precio se muestra en pesos colombianos (`$ 7.200`) con `toLocaleString('es-CO')`, igual que en pedidos.
 - El estado por vencimiento del producto usa su lote con unidades y vencimiento más cercano: `Vigente`, `Por vencer`, `Vencido` o `Sin lotes` (con `—` en la fecha).
 
 ---
 
-## 9. Proceso: registro de empleados
+## 10. Proceso: registro de empleados
 
-### 9.1 Entrada
+### 10.1 Entrada
 
 `POST /api/empleados` con `{ nombres, apellidos, cedula, fecha_nacimiento, correo, clave, cargo | id_cargo }`.
 
-### 9.2 Validaciones
+### 10.2 Validaciones
 
 | Regla | Respuesta |
 |---|---|
@@ -515,7 +584,7 @@ En el panel, la columna **Acciones** incluye **Eliminar**, que pide confirmació
 | Cargo resoluble por id o nombre | `400` |
 | Correo o cédula únicos | `409` |
 
-### 9.3 Pasos
+### 10.3 Pasos
 
 1. Resolver el cargo: por `id_cargo`; si no, por nombre (`ilike`); si no existe, se crea.
 2. Cifrar la contraseña con `bcrypt` (10 rondas).
@@ -524,7 +593,7 @@ En el panel, la columna **Acciones** incluye **Eliminar**, que pide confirmació
 
 ---
 
-## 10. Matriz de endpoints
+## 11. Matriz de endpoints
 
 | Método | Ruta | Sesión | Cuerpo | Éxito |
 |---|---|---|---|---|
@@ -550,13 +619,17 @@ En el panel, la columna **Acciones** incluye **Eliminar**, que pide confirmació
 | PATCH | `/api/pedidos/:id` | Sí | `{id_cliente, fecha_entrega, items[]}` | `200`; `404` si no existe; `409` si no está pendiente |
 | DELETE | `/api/pedidos/:id` | Sí | — | `200`; `404` si no existe; `409` si no está pendiente |
 | PATCH | `/api/pedidos/:id/estado` | Sí | `{estado}` | `200` |
+| GET | `/api/reportes` | Sí | — (query `desde`, `hasta`) | `200`; `400` con fechas inválidas |
+| GET | `/api/exportar/inventario.csv` | Sí | — | `200` CSV descargable |
+| GET | `/api/exportar/pedidos.csv` | Sí | — (query `desde`, `hasta`) | `200` CSV; `400` con fechas inválidas |
+| GET | `/api/exportar/movimientos.csv` | Sí | — (query `desde`, `hasta`) | `200` CSV; `400` con fechas inválidas |
 | POST | `/api/empleados` | Sí | `{nombres, apellidos, cedula, fecha_nacimiento, correo, clave, cargo}` | `201` |
 
 ---
 
-## 11. Datos actuales y deuda técnica
+## 12. Datos actuales y deuda técnica
 
-### 11.1 Estado observado (2026-12-11)
+### 12.1 Estado observado (2026-12-11)
 
 | Dato | Valor |
 |---|---|
@@ -568,7 +641,7 @@ En el panel, la columna **Acciones** incluye **Eliminar**, que pide confirmació
 
 El inventario se reinició y el catálogo se volvió a cargar con `Hamburguesa Artesanal` (23), `Hamburguesa Brioche` (24) y `Hamburguesa Ajonjolí Negro` (25).
 
-### 11.2 Desfase de stock: resuelto
+### 12.2 Desfase de stock: resuelto
 
 El desfase anterior (`stock: 47` vs. lotes `0`) se cerró al vaciar lotes y movimientos y dejar todos los productos en `stock: 0`. Para no repetirlo:
 
@@ -576,23 +649,24 @@ El desfase anterior (`stock: 47` vs. lotes `0`) se cerró al vaciar lotes y movi
 2. Todo ingreso entra por `POST /api/lotes` o `POST /api/movimientos`.
 3. `PATCH /api/productos/:id/stock` queda como legado y no debe usarse para operar.
 
-### 11.3 Pendientes
+### 12.3 Pendientes
 
 | Tema | Detalle |
 |---|---|
-| Pruebas automatizadas | No hay Jest + Supertest (la suite E2E cubre 74 casos) |
+| Pruebas automatizadas | No hay Jest + Supertest (la suite E2E cubre 84 casos) |
 | Bloqueo de login | En memoria del proceso: se reinicia con el servidor |
 | Endpoint legado | `PATCH /api/productos/:id/stock` no genera movimiento |
+| Reportes | Se agregan en memoria sobre todos los pedidos del período; sin paginación |
 | CSRF | No hay token anti-CSRF (cookie `sameSite=lax`) |
 
 ---
 
-## 12. Verificación rápida
+## 13. Verificación rápida
 
 Pruebas automatizadas de extremo a extremo (servidor arriba):
 
 ```bash
-npm test        # 74 pruebas: sesión, catálogo, lotes, movimientos, clientes, pedidos y empleados
+npm test        # 84 pruebas: sesión, catálogo, lotes, movimientos, clientes, pedidos, reportes y empleados
 ```
 
 La suite crea datos temporales `E2E-<timestamp>`, limpia la base al terminar y compara los conteos iniciales con los finales. También admite `BASE_URL`, `E2E_CORREO` y `E2E_CLAVE` como variables de entorno.
@@ -620,6 +694,11 @@ curl -b cookies.txt http://localhost:3000/api/lotes
 curl -b cookies.txt http://localhost:3000/api/movimientos
 curl -b cookies.txt http://localhost:3000/api/pedidos
 
+# Reportes y exportación (rango de ejemplo)
+curl -b cookies.txt "http://localhost:3000/api/reportes?desde=2026-12-01&hasta=2026-12-31"
+curl -b cookies.txt -o inventario.csv http://localhost:3000/api/exportar/inventario.csv
+curl -b cookies.txt -o pedidos.csv "http://localhost:3000/api/exportar/pedidos.csv?desde=2026-12-01&hasta=2026-12-31"
+
 # Catálogo: crear y editar un producto
 curl -b cookies.txt -X POST http://localhost:3000/api/productos \
   -H "Content-Type: application/json" \
@@ -633,7 +712,7 @@ curl -b cookies.txt -X PATCH http://localhost:3000/api/productos/23 \
 
 ---
 
-## 13. Relación con el historial de cambios
+## 14. Relación con el historial de cambios
 
 Cada proceso descrito aquí corresponde a una versión del `CHANGELOG.md`:
 
@@ -656,10 +735,11 @@ Cada proceso descrito aquí corresponde a una versión del `CHANGELOG.md`:
 | Eliminación segura de productos | v0.1.17 |
 | Edición y eliminación de clientes | v0.1.18 |
 | Edición/eliminación de pedidos, sesión de 1 h y bloqueo de login | v0.1.19 |
+| Reportes por período y exportación CSV | v0.1.20 |
 
 ---
 
-## 14. Recorrido completo desde cero
+## 15. Recorrido completo desde cero
 
 Con la base vacía, este es el orden mínimo para operar. Cada paso depende del anterior.
 
@@ -672,6 +752,8 @@ Con la base vacía, este es el orden mínimo para operar. Cada paso depende del 
 | 5 | `pedido.html` → Cliente | Nombre, documento y teléfono | Cliente disponible para pedidos |
 | 6 | `pedido.html` → Pedido | Varias líneas con cantidad y precio | Descuento FIFO, detalle y factura |
 | 7 | `pedido.html` → Acciones | Entregar o cancelar | Cancelar repone lotes y stock |
+| 8 | `reportes.html` | Elegir el rango y actualizar | Ventas por día, producto y cliente |
+| 9 | `reportes.html` → Descargar CSV | Inventario, pedidos o movimientos | Archivo CSV listo para Excel |
 
 Reglas que conviene recordar durante el recorrido:
 
@@ -682,6 +764,6 @@ Reglas que conviene recordar durante el recorrido:
 - Eliminar un pedido pendiente repone el inventario y lo retira del historial; los entregados y cancelados se conservan.
 - El panel compara `producto.stock` con la suma de sus lotes; si difieren, muestra una advertencia.
 
-### 14.1 Qué no se puede hacer todavía
+### 15.1 Qué no se puede hacer todavía
 
-- Exportar datos ni consultar reportes.
+- Reportes con gráficas, comparación entre períodos o exportación a PDF.
