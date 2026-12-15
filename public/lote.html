@@ -28,6 +28,33 @@
  <div class="field full"><label for="obs">Observaciones (opcional)</label><textarea id="obs" placeholder="Notas adicionales…"></textarea></div>
  <div class="actions full"><a class="btn sec" href="inventario.html">Cancelar</a><button class="btn pri" type="submit">Guardar lote</button></div>
 </form>
+
+<section aria-labelledby="ll" style="margin-top:2rem">
+ <h2 id="ll">Lotes registrados</h2>
+ <p class="hint">Edita los datos del lote, ajusta sus unidades o anúlalo con trazabilidad.</p>
+ <div id="msg-lote" class="alert" role="status" tabindex="-1" hidden><b class="ic" aria-hidden="true">✓</b><p></p></div>
+ <table>
+  <caption class="sr" style="position:absolute;left:-999px">Lotes registrados</caption>
+  <thead><tr><th scope="col">Lote</th><th scope="col">Producto</th><th scope="col">Producida</th><th scope="col">Disponible</th><th scope="col">Vence</th><th scope="col">Estado</th><th scope="col">Acciones</th></tr></thead>
+  <tbody id="cuerpo-lotes"></tbody>
+ </table>
+ <ul class="lots" id="lista-lotes"></ul>
+ <div id="vacio-lotes" class="alert" role="status" hidden><b class="ic" aria-hidden="true">!</b><p><strong>No hay lotes registrados.</strong> Registra el primero con el formulario de arriba.</p></div>
+</section>
+
+<dialog id="dlg-lote" aria-labelledby="dlg-lote-titulo">
+<form id="form-editar-lote" class="form2" novalidate>
+ <h2 id="dlg-lote-titulo">Editar lote</h2>
+ <p class="hint full">Cambiar las unidades registra un movimiento de ajuste; el historial no se borra.</p>
+ <div class="field" data-campo="numero"><label for="e-numero">N.º de lote *</label><input id="e-numero" maxlength="50" autocomplete="off"><p class="msg" role="alert"></p></div>
+ <div class="field" data-campo="cantidad"><label for="e-cantidad">Unidades disponibles *</label><input id="e-cantidad" inputmode="numeric"><p class="msg" role="alert"></p></div>
+ <div class="field" data-campo="fp"><label for="e-fp">Fecha de producción *</label><input id="e-fp" type="date"><p class="msg" role="alert"></p></div>
+ <div class="field" data-campo="fv"><label for="e-fv">Fecha de vencimiento *</label><input id="e-fv" type="date"><p class="msg" role="alert"></p></div>
+ <div class="field full" data-campo="obs"><label for="e-obs">Observaciones</label><textarea id="e-obs" maxlength="500"></textarea><p class="msg" role="alert"></p></div>
+ <div id="msg-editar-lote" class="alert full" role="alert" hidden><b class="ic" aria-hidden="true">!</b><p></p></div>
+ <div class="actions full"><button class="btn pri" type="submit">Guardar cambios</button><button class="btn sec" type="button" id="e-cancelar-lote">Cancelar</button></div>
+</form>
+</dialog>
 </main>
 <script src="js/app.js"></script>
 <script>
@@ -37,9 +64,63 @@
   var ok = document.getElementById('ok');
   var productoSel = document.getElementById('producto');
   var nloteInp = document.getElementById('nlote');
+  var cantInp = document.getElementById('cant');
   var fpInp = document.getElementById('fp');
   var fvInp = document.getElementById('fv');
+  var obsInp = document.getElementById('obs');
+  var cuerpoLotes = document.getElementById('cuerpo-lotes');
+  var listaLotes = document.getElementById('lista-lotes');
+  var vacioLotes = document.getElementById('vacio-lotes');
+  var msgLote = document.getElementById('msg-lote');
+  var dlg = document.getElementById('dlg-lote');
+  var formEditar = document.getElementById('form-editar-lote');
+  var eNumero = document.getElementById('e-numero');
+  var eCantidad = document.getElementById('e-cantidad');
+  var eFp = document.getElementById('e-fp');
+  var eFv = document.getElementById('e-fv');
+  var eObs = document.getElementById('e-obs');
+  var msgEditar = document.getElementById('msg-editar-lote');
+  var loteEditando = null;
+  var lotesCache = [];
   if(!form) return;
+
+  function pad(n){ return n < 10 ? '0' + n : '' + n; }
+  function hoyISO(){
+    var d = new Date();
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  }
+  function sumarDias(n){
+    var d = new Date();
+    d.setDate(d.getDate() + n);
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  }
+  function esc(s){
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){
+      return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+    });
+  }
+  function fmtFecha(iso){
+    if(!iso) return '—';
+    var p = String(iso).slice(0, 10).split('-');
+    return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : String(iso);
+  }
+  function dias(iso){
+    if(!iso) return NaN;
+    var p = String(iso).slice(0, 10).split('-');
+    if(p.length !== 3) return NaN;
+    var vence = new Date(+p[0], +p[1] - 1, +p[2]);
+    var ahora = new Date();
+    var base = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate());
+    return Math.round((vence - base) / 86400000);
+  }
+  function estadoLote(l){
+    var d = Number(l.disponible != null ? l.disponible : l.cantidad);
+    if(!(d > 0)) return { txt: 'Sin unidades', cls: 'badge bad' };
+    var n = dias(l.fecha_vencimiento);
+    if(!isNaN(n) && n < 0) return { txt: 'Vencido', cls: 'badge warn' };
+    if(!isNaN(n) && n <= 3) return { txt: 'Por vencer', cls: 'badge warn' };
+    return { txt: 'Vigente', cls: 'badge ok' };
+  }
 
   // Generar número de lote sugerido: L-YYYYMMDD-XXX (XXX = secuencial simple)
   function sugerirNumeroLote(){
@@ -53,30 +134,57 @@
   nloteInp.value = sugerirNumeroLote();
 
   // Fechas por defecto: hoy y +30 días
-  var hoyStr = new Date().toISOString().split('T')[0];
-  fpInp.value = hoyStr;
-  fvInp.value = hoyStr;
+  fpInp.value = hoyISO();
+  fvInp.value = sumarDias(30);
 
-  // Cargar productos al iniciar
-  window.api('/productos').then(function(prods){
-    var aviso = document.getElementById('sin-productos');
-    if(!prods || !prods.length){
-      productoSel.innerHTML = '<option value="">No hay productos registrados</option>';
-      if(aviso) aviso.hidden = false;
-      return;
+  // Helper setErr local (duplicado de app.js para no depender de scope)
+  function setErr(f,on,txt){
+    if(!f) return;
+    f.classList.toggle('err',on);
+    var i=f.querySelector('input,select,textarea');
+    if(i){ i.setAttribute('aria-invalid',on); }
+    var m=f.querySelector('.msg');
+    if(m&&txt) m.textContent=txt;
+  }
+
+  function checkField(f){
+    var i = f.querySelector('input,select,textarea');
+    if(!i) return true;
+    var rs = (f.getAttribute('data-rules')||'').split(',').filter(Boolean);
+    for(var k=0;k<rs.length;k++){
+      var rule = rs[k];
+      var v = i.value;
+      var pass = false;
+      if(rule==='req') pass = v.trim()!=='';
+      else if(rule==='pos') pass = /^\d+$/.test(v) && parseInt(v,10)>0;
+      if(!pass){ setErr(f,true,f.getAttribute('data-msg-'+rule)||'Dato no válido.'); return false; }
     }
-    if(aviso) aviso.hidden = true;
-    productoSel.innerHTML = '<option value="">Seleccione…</option>';
-    prods.forEach(function(p){
-      var opt = document.createElement('option');
-      opt.value = p.id_producto;
-      opt.textContent = p.nombre + (p.stock != null ? ' (stock: '+p.stock+')' : '');
-      productoSel.appendChild(opt);
+    setErr(f,false); return true;
+  }
+
+  function cargarProductos(){
+    window.api('/productos').then(function(prods){
+      var aviso = document.getElementById('sin-productos');
+      if(!prods || !prods.length){
+        productoSel.innerHTML = '<option value="">No hay productos registrados</option>';
+        if(aviso) aviso.hidden = false;
+        return;
+      }
+      if(aviso) aviso.hidden = true;
+      var elegido = productoSel.value;
+      productoSel.innerHTML = '<option value="">Seleccione…</option>';
+      prods.forEach(function(p){
+        var opt = document.createElement('option');
+        opt.value = p.id_producto;
+        opt.textContent = p.nombre + (p.stock != null ? ' (stock: '+p.stock+')' : '');
+        productoSel.appendChild(opt);
+      });
+      if(elegido) productoSel.value = elegido;
+    }).catch(function(err){
+      productoSel.innerHTML = '<option value="">Error al cargar productos</option>';
+      console.error(err);
     });
-  }).catch(function(err){
-    productoSel.innerHTML = '<option value="">Error al cargar productos</option>';
-    console.error(err);
-  });
+  }
 
   // Validación extra: fv > fp
   function validarFechas(){
@@ -93,36 +201,138 @@
     inp.addEventListener('change', validarFechas);
   });
 
-  // Helper setErr local (duplicado de app.js para no depender de scope)
-  function setErr(f,on,txt){
-    if(!f) return;
-    f.classList.toggle('err',on);
-    var i=f.querySelector('input,select,textarea');
-    if(i){ i.setAttribute('aria-invalid',on); }
-    var m=f.querySelector('.msg');
-    if(m&&txt) m.textContent=txt;
+  function mensaje(texto, esError){
+    if(!msgLote) return;
+    var icono = msgLote.querySelector('b.ic');
+    if(icono) icono.textContent = esError ? '!' : '✓';
+    var p = msgLote.querySelector('p');
+    if(p) p.textContent = texto;
+    msgLote.hidden = false;
+    msgLote.focus();
   }
 
-  // Validación de campo (reusa lógica de app.js)
-  function checkField(f){
-    var i = f.querySelector('input,select,textarea');
-    if(!i) return true;
-    var rs = (f.getAttribute('data-rules')||'').split(',').filter(Boolean);
-    for(var k=0;k<rs.length;k++){
-      var rule = rs[k];
-      var v = i.value;
-      var pass = false;
-      if(rule==='req') pass = v.trim()!=='';
-      else if(rule==='pos') pass = /^\d+$/.test(v) && parseInt(v,10)>0;
-      if(!pass){ setErr(f,true,f.getAttribute('data-msg-'+rule)||'Dato no válido.'); return false; }
+  function botonAccion(texto, clase){
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn ' + clase;
+    b.textContent = texto;
+    return b;
+  }
+
+  function accionesLote(l, disponible){
+    var wrap = document.createElement('div');
+    wrap.className = 'acciones-lote';
+
+    var editar = botonAccion('Editar', 'sec');
+    editar.addEventListener('click', function(){ abrirEditar(l); });
+    wrap.appendChild(editar);
+
+    if(disponible > 0){
+      var anular = botonAccion('Anular', 'danger');
+      anular.addEventListener('click', function(){ anularLote(l, disponible); });
+      wrap.appendChild(anular);
     }
-    setErr(f,false); return true;
+
+    // Solo se puede eliminar si nunca se consumió (disponible = producida).
+    if(disponible === Number(l.cantidad)){
+      var eliminar = botonAccion('Eliminar', 'danger');
+      eliminar.addEventListener('click', function(){ eliminarLote(l); });
+      wrap.appendChild(eliminar);
+    }
+
+    return wrap;
+  }
+
+  function pintarLotes(){
+    cuerpoLotes.innerHTML = '';
+    listaLotes.innerHTML = '';
+    vacioLotes.hidden = lotesCache.length > 0;
+
+    lotesCache.forEach(function(l){
+      var prod = l.producto && l.producto.nombre ? l.producto.nombre : '—';
+      var disponible = Number(l.disponible != null ? l.disponible : l.cantidad);
+      var est = estadoLote(l);
+
+      var tr = document.createElement('tr');
+      [String(l.numero_lote || '—'), prod, String(l.cantidad), String(disponible), fmtFecha(l.fecha_vencimiento)].forEach(function(txt){
+        var td = document.createElement('td');
+        td.textContent = txt;
+        tr.appendChild(td);
+      });
+      var tdEstado = document.createElement('td');
+      var badge = document.createElement('span');
+      badge.className = est.cls;
+      badge.textContent = est.txt;
+      tdEstado.appendChild(badge);
+      tr.appendChild(tdEstado);
+      var tdAcciones = document.createElement('td');
+      tdAcciones.appendChild(accionesLote(l, disponible));
+      tr.appendChild(tdAcciones);
+      cuerpoLotes.appendChild(tr);
+
+      var li = document.createElement('li');
+      li.innerHTML =
+        '<div class="r"><strong>' + esc(l.numero_lote) + '</strong><span class="' + est.cls + '">' + esc(est.txt) + '</span></div>' +
+        '<p class="hint">' + esc(prod) + ' · Producida: ' + esc(l.cantidad) + ' · Disponible: ' + disponible + '</p>' +
+        '<p class="hint">Vence: ' + fmtFecha(l.fecha_vencimiento) + '</p>';
+      li.appendChild(accionesLote(l, disponible));
+      listaLotes.appendChild(li);
+    });
+  }
+
+  function cargarLotes(){
+    window.api('/lotes').then(function(data){
+      lotesCache = data || [];
+      pintarLotes();
+    }).catch(function(err){
+      mensaje('No se pudieron cargar los lotes: ' + (err.message || err), true);
+    });
+  }
+
+  function abrirEditar(l){
+    loteEditando = l;
+    eNumero.value = l.numero_lote || '';
+    eCantidad.value = l.disponible != null ? l.disponible : l.cantidad;
+    eFp.value = String(l.fecha_produccion || '').slice(0, 10);
+    eFv.value = String(l.fecha_vencimiento || '').slice(0, 10);
+    eObs.value = l.observaciones || '';
+    msgEditar.hidden = true;
+    formEditar.querySelectorAll('.field').forEach(function(f){ setErr(f, false); });
+    dlg.showModal();
+    eNumero.focus();
+  }
+
+  function anularLote(l, disponible){
+    var texto = '¿Anular el lote ' + l.numero_lote + '?\n' +
+      'Se registrará una merma de ' + disponible + ' unidades y el lote quedará en 0.';
+    if(!confirm(texto)) return;
+    window.api('/lotes/' + l.id_lote + '/anular', { method: 'POST' }).then(function(res){
+      mensaje('Lote ' + l.numero_lote + ' anulado. Stock: ' + res.producto.stock_anterior + ' → ' + res.producto.stock_nuevo + '.');
+      cargarLotes();
+      cargarProductos();
+    }).catch(function(err){
+      mensaje('No se pudo anular el lote: ' + (err.message || err), true);
+    });
+  }
+
+  function eliminarLote(l){
+    var texto = '¿Eliminar el lote ' + l.numero_lote + '?\n' +
+      'Solo es posible si nunca se consumió. Se descontarán ' + l.cantidad + ' unidades del stock.';
+    if(!confirm(texto)) return;
+    window.api('/lotes/' + l.id_lote, { method: 'DELETE' }).then(function(res){
+      mensaje('Lote ' + l.numero_lote + ' eliminado. Stock: ' + res.producto.stock_anterior + ' → ' + res.producto.stock_nuevo + '.');
+      cargarLotes();
+      cargarProductos();
+    }).catch(function(err){
+      mensaje('No se pudo eliminar el lote: ' + (err.message || err), true);
+    });
   }
 
   form.addEventListener('submit', function(e){
     e.preventDefault();
     if(sum) sum.hidden = true;
     if(ok) ok.hidden = true;
+    if(msgLote) msgLote.hidden = true;
 
     // Validar campos con data-rules
     var okAll = true, first = null;
@@ -136,10 +346,10 @@
     var body = {
       numero_lote: nloteInp.value.trim(),
       id_producto: Number(productoSel.value),
-      cantidad: Number(document.getElementById('cant').value),
+      cantidad: Number(cantInp.value),
       fecha_produccion: fpInp.value,
       fecha_vencimiento: fvInp.value,
-      observaciones: document.getElementById('obs').value.trim() || null
+      observaciones: obsInp.value.trim() || null
     };
 
     window.api('/lotes', { method: 'POST', body: body }).then(function(res){
@@ -149,12 +359,71 @@
       }
       form.reset();
       nloteInp.value = sugerirNumeroLote();
-      fpInp.value = hoyStr;
-      fvInp.value = hoyStr;
+      fpInp.value = hoyISO();
+      fvInp.value = sumarDias(30);
+      cargarLotes();
+      cargarProductos();
     }).catch(function(err){
       if(sum){ sum.hidden = false; sum.querySelector('p').textContent = 'No se guardó el lote: ' + (err.message || err); }
     });
   });
+
+  formEditar.addEventListener('submit', function(e){
+    e.preventDefault();
+    msgEditar.hidden = true;
+
+    var okAll = true;
+    var fNumero = eNumero.closest('.field');
+    var fCantidad = eCantidad.closest('.field');
+    var fFp = eFp.closest('.field');
+    var fFv = eFv.closest('.field');
+
+    if(!eNumero.value.trim()){ setErr(fNumero, true, 'El número de lote es obligatorio.'); okAll = false; }
+    else setErr(fNumero, false);
+
+    if(!/^\d+$/.test(eCantidad.value.trim())){ setErr(fCantidad, true, 'Escribe un entero mayor o igual a 0.'); okAll = false; }
+    else setErr(fCantidad, false);
+
+    if(!eFp.value){ setErr(fFp, true, 'Indica la fecha de producción.'); okAll = false; }
+    else setErr(fFp, false);
+
+    if(!eFv.value){ setErr(fFv, true, 'Indica la fecha de vencimiento.'); okAll = false; }
+    else if(eFp.value && eFv.value <= eFp.value){ setErr(fFv, true, 'Debe ser posterior a la fecha de producción.'); okAll = false; }
+    else setErr(fFv, false);
+
+    if(!okAll) return;
+
+    var body = {
+      numero_lote: eNumero.value.trim(),
+      cantidad: Number(eCantidad.value),
+      fecha_produccion: eFp.value,
+      fecha_vencimiento: eFv.value,
+      observaciones: eObs.value.trim() || null
+    };
+
+    window.api('/lotes/' + loteEditando.id_lote, { method: 'PATCH', body: body }).then(function(res){
+      dlg.close();
+      var texto = 'Lote ' + res.lote.numero_lote + ' actualizado.';
+      if(res.ajuste){
+        texto += ' Ajuste registrado: disponible ' + res.disponible + ' und (stock ' +
+          res.producto.stock_anterior + ' → ' + res.producto.stock_nuevo + ').';
+      }
+      mensaje(texto);
+      cargarLotes();
+      cargarProductos();
+    }).catch(function(err){
+      var p = msgEditar.querySelector('p');
+      if(p) p.textContent = 'No se guardó el lote: ' + (err.message || err);
+      msgEditar.hidden = false;
+    });
+  });
+
+  document.getElementById('e-cancelar-lote').addEventListener('click', function(){
+    dlg.close();
+  });
+
+  cargarProductos();
+  cargarLotes();
 })();
 </script>
 </body>

@@ -854,6 +854,167 @@ async function ejecutarPruebas() {
     assert(/Reportes de ventas/.test(res.data), "sin el título de reportes");
   });
 
+  // ---------- Gestión de lotes ----------
+  let productoGestion = null;
+  let loteGestion = null;
+  let loteVirgen = null;
+  let loteDuplicado = null;
+
+  await prueba("Preparar producto y lote para la gestión", async () => {
+    const prod = await api("/api/productos", {
+      method: "POST",
+      body: { nombre: "Gestión " + MARCA, precio: 1000, stock: 0 }
+    });
+    assert(prod.status === 201, "producto: estado " + prod.status);
+    productoGestion = prod.data.id_producto;
+    creados.productos.push(productoGestion);
+
+    const lote = await api("/api/lotes", {
+      method: "POST",
+      body: {
+        numero_lote: "L-GEST-" + MARCA,
+        id_producto: productoGestion,
+        cantidad: 5,
+        fecha_produccion: sumarDias(-2),
+        fecha_vencimiento: sumarDias(20)
+      }
+    });
+    assert(lote.status === 201, "lote: estado " + lote.status);
+    loteGestion = lote.data.lote.id_lote;
+    creados.lotes.push(loteGestion);
+  });
+
+  await prueba("PATCH /api/lotes/:id sin sesión responde 401", async () => {
+    const res = await api("/api/lotes/" + loteGestion, { method: "PATCH", body: { observaciones: "x" }, cookie: null });
+    assert(res.status === 401, "estado " + res.status);
+  });
+
+  await prueba("PATCH /api/lotes/:id inexistente responde 404", async () => {
+    const res = await api("/api/lotes/999999999", { method: "PATCH", body: { observaciones: "x" } });
+    assert(res.status === 404, "estado " + res.status);
+  });
+
+  await prueba("PATCH /api/lotes/:id rechaza fechas invertidas", async () => {
+    const res = await api("/api/lotes/" + loteGestion, {
+      method: "PATCH",
+      body: { fecha_produccion: sumarDias(5), fecha_vencimiento: sumarDias(1) }
+    });
+    assert(res.status === 400, "estado " + res.status);
+  });
+
+  await prueba("PATCH /api/lotes/:id actualiza número y observaciones", async () => {
+    const numero = "L-GEST-EDIT-" + MARCA;
+    const res = await api("/api/lotes/" + loteGestion, {
+      method: "PATCH",
+      body: { numero_lote: numero, observaciones: "Corregido en pruebas" }
+    });
+    assert(res.status === 200, "estado " + res.status);
+    assert(res.data.lote.numero_lote === numero, "número " + res.data.lote.numero_lote);
+    assert(res.data.lote.observaciones === "Corregido en pruebas", "observaciones");
+    assert(Number(res.data.disponible) === 5, "disponible " + res.data.disponible);
+    assert(res.data.ajuste === null, "no debía crear ajuste");
+  });
+
+  await prueba("PATCH /api/lotes/:id ajusta unidades con movimiento y stock", async () => {
+    const res = await api("/api/lotes/" + loteGestion, {
+      method: "PATCH",
+      body: { cantidad: 8 }
+    });
+    assert(res.status === 200, "estado " + res.status);
+    assert(Number(res.data.disponible) === 8, "disponible " + res.data.disponible);
+    assert(res.data.ajuste && res.data.ajuste.tipo === "ajuste", "sin ajuste");
+    assert(Number(res.data.producto.stock_nuevo) === 8, "stock " + res.data.producto.stock_nuevo);
+
+    const movs = await api("/api/movimientos");
+    const ajuste = (movs.data || []).filter(function (m) {
+      return m.id_lote === loteGestion && /^Corrección del lote /.test(m.motivo || "");
+    });
+    assert(ajuste.length === 1, "movimientos de ajuste: " + ajuste.length);
+    assert(Number(ajuste[0].cantidad) === 8, "cantidad del ajuste " + ajuste[0].cantidad);
+  });
+
+  await prueba("PATCH /api/lotes/:id rechaza un número de lote duplicado", async () => {
+    const alta = await api("/api/lotes", {
+      method: "POST",
+      body: {
+        numero_lote: "L-GEST2-" + MARCA,
+        id_producto: productoGestion,
+        cantidad: 3,
+        fecha_produccion: sumarDias(-1),
+        fecha_vencimiento: sumarDias(15)
+      }
+    });
+    assert(alta.status === 201, "alta: estado " + alta.status);
+    loteVirgen = alta.data.lote.id_lote;
+    creados.lotes.push(loteVirgen);
+
+    const res = await api("/api/lotes/" + loteGestion, {
+      method: "PATCH",
+      body: { numero_lote: "L-GEST2-" + MARCA }
+    });
+    assert(res.status === 409, "estado " + res.status);
+  });
+
+  await prueba("POST /api/lotes/:id/anular sin sesión responde 401", async () => {
+    const res = await api("/api/lotes/" + loteGestion + "/anular", { method: "POST", cookie: null });
+    assert(res.status === 401, "estado " + res.status);
+  });
+
+  await prueba("POST /api/lotes/:id/anular deja el lote en 0 y descuenta stock", async () => {
+    const res = await api("/api/lotes/" + loteGestion + "/anular", { method: "POST" });
+    assert(res.status === 200, "estado " + res.status);
+    assert(Number(res.data.disponible) === 0, "disponible " + res.data.disponible);
+    const anterior = Number(res.data.producto.stock_anterior);
+    assert(
+      Number(res.data.producto.stock_nuevo) === anterior - 8,
+      "stock " + anterior + " → " + res.data.producto.stock_nuevo
+    );
+
+    const movs = await api("/api/movimientos");
+    const merma = (movs.data || []).filter(function (m) {
+      return m.id_lote === loteGestion && m.tipo === "merma" && /^Anulación del lote /.test(m.motivo || "");
+    });
+    assert(merma.length === 1, "mermas de anulación: " + merma.length);
+    assert(Number(merma[0].cantidad) === 8, "cantidad anulada " + merma[0].cantidad);
+  });
+
+  await prueba("Anular un lote sin unidades responde 400", async () => {
+    const res = await api("/api/lotes/" + loteGestion + "/anular", { method: "POST" });
+    assert(res.status === 400, "estado " + res.status);
+  });
+
+  await prueba("DELETE /api/lotes/:id bloquea lotes con historial", async () => {
+    const res = await api("/api/lotes/" + loteGestion, { method: "DELETE" });
+    assert(res.status === 409, "estado " + res.status);
+  });
+
+  await prueba("DELETE /api/lotes/:id inexistente responde 404", async () => {
+    const res = await api("/api/lotes/999999999", { method: "DELETE" });
+    assert(res.status === 404, "estado " + res.status);
+  });
+
+  await prueba("DELETE /api/lotes/:id sin sesión responde 401", async () => {
+    const res = await api("/api/lotes/" + loteVirgen, { method: "DELETE", cookie: null });
+    assert(res.status === 401, "estado " + res.status);
+  });
+
+  await prueba("DELETE /api/lotes/:id elimina un lote nunca usado y repone el stock", async () => {
+    const antes = await api("/api/lotes");
+    const lote = (antes.data || []).filter(function (l) { return l.id_lote === loteVirgen; })[0];
+    assert(lote, "el lote no aparece en la lista");
+
+    const res = await api("/api/lotes/" + loteVirgen, { method: "DELETE" });
+    assert(res.status === 200, "estado " + res.status);
+    const disponible = Number(lote.disponible != null ? lote.disponible : lote.cantidad);
+    assert(
+      Number(res.data.producto.stock_nuevo) === Number(res.data.producto.stock_anterior) - disponible,
+      "stock " + res.data.producto.stock_anterior + " → " + res.data.producto.stock_nuevo + " (disponible " + disponible + ")"
+    );
+
+    const lotes = await api("/api/lotes");
+    assert(!(lotes.data || []).some(function (l) { return l.id_lote === loteVirgen; }), "el lote sigue en la lista");
+  });
+
   // ---------- Empleados ----------
   await prueba("POST /api/empleados exige contraseña de 8 caracteres", async () => {
     const res = await api("/api/empleados", {
@@ -898,34 +1059,43 @@ async function limpiar() {
   const key = process.env.SUPABASE_KEY;
   if (!url || !key) return { omitida: "faltan SUPABASE_URL/SUPABASE_KEY" };
 
-  const supabase = createClient(url, key);
   const detalle = {};
 
+  /**
+   * Borra con reintentos. Crea un cliente nuevo en cada intento para no
+   * reutilizar una conexión que la red dejó rota (Supabase responde con
+   * "fetch failed" de forma intermitente tras una ráfaga de peticiones).
+   */
+  async function borrar(tabla, columna, ids) {
+    if (!ids.length) return "vacío";
+    let ultimo = null;
+    for (let intento = 1; intento <= 4; intento++) {
+      const supabase = createClient(url, key);
+      const { error } = await supabase.from(tabla).delete().in(columna, ids);
+      if (!error) return "ok";
+      ultimo = error.message;
+      await new Promise(function (r) { setTimeout(r, 1000 * intento); });
+    }
+    return "error: " + ultimo;
+  }
+
   if (creados.pedidos.length) {
-    const f = await supabase.from("factura").delete().in("id_pedido", creados.pedidos);
-    const d = await supabase.from("detalle_pedido").delete().in("id_pedido", creados.pedidos);
-    const p = await supabase.from("pedido").delete().in("id_pedido", creados.pedidos);
-    detalle.facturas = f.error ? f.error.message : "ok";
-    detalle.detalles = d.error ? d.error.message : "ok";
-    detalle.pedidos = p.error ? p.error.message : "ok";
+    detalle.facturas = await borrar("factura", "id_pedido", creados.pedidos);
+    detalle.detalles = await borrar("detalle_pedido", "id_pedido", creados.pedidos);
+    detalle.pedidos = await borrar("pedido", "id_pedido", creados.pedidos);
   }
   if (creados.lotes.length) {
-    const m = await supabase.from("movimiento").delete().in("id_lote", creados.lotes);
-    const l = await supabase.from("lote").delete().in("id_lote", creados.lotes);
-    detalle.movimientos = m.error ? m.error.message : "ok";
-    detalle.lotes = l.error ? l.error.message : "ok";
+    detalle.movimientos = await borrar("movimiento", "id_lote", creados.lotes);
+    detalle.lotes = await borrar("lote", "id_lote", creados.lotes);
   }
   if (creados.clientes.length) {
-    const c = await supabase.from("cliente").delete().in("id_cliente", creados.clientes);
-    detalle.clientes = c.error ? c.error.message : "ok";
+    detalle.clientes = await borrar("cliente", "id_cliente", creados.clientes);
   }
   if (creados.productos.length) {
-    const p = await supabase.from("producto").delete().in("id_producto", creados.productos);
-    detalle.productos = p.error ? p.error.message : "ok";
+    detalle.productos = await borrar("producto", "id_producto", creados.productos);
   }
   if (creados.empleados.length) {
-    const e = await supabase.from("empleado").delete().in("id_empleado", creados.empleados);
-    detalle.empleados = e.error ? e.error.message : "ok";
+    detalle.empleados = await borrar("empleado", "id_empleado", creados.empleados);
   }
   return detalle;
 }
@@ -951,7 +1121,15 @@ async function main() {
   try {
     await ejecutarPruebas();
   } finally {
-    const limpieza = await limpiar();
+    let limpieza = await limpiar();
+    const conFalloDeRed = Object.keys(limpieza).some(function (k) {
+      return /fetch failed/i.test(String(limpieza[k]));
+    });
+    if (conFalloDeRed) {
+      await new Promise(function (r) { setTimeout(r, 2000); });
+      const reintento = await limpiar();
+      limpieza = { primero: limpieza, reintento: reintento };
+    }
     console.log("Limpieza de datos de prueba: " + JSON.stringify(limpieza));
     console.log("");
   }

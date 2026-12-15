@@ -16,7 +16,7 @@ Las páginas de `public/` no funcionan abriéndolas como archivo: necesitan el s
 |---|---|
 | `index.html` | Iniciar sesión y cerrar sesión |
 | `inventario.html` | Ver KPIs, alertas de vencimiento y lotes; buscar y filtrar productos; **crear producto**; **editar nombre, precio y descripción**; **eliminar productos sin lotes ni pedidos**; consultar el estado por vencimiento de cada producto |
-| `lote.html` | Registrar un lote de producción: genera el movimiento de entrada y suma stock |
+| `lote.html` | Registrar un lote de producción (genera la entrada y suma stock) y **gestionar los lotes**: editar datos y unidades, **anular** con merma auditada o **eliminar** los que nunca se usaron |
 | `movimiento.html` | Registrar entradas, salidas, mermas y ajustes por lote, y revisar el historial |
 | `pedido.html` | Registrar clientes (crear, editar y eliminar), armar pedidos de varias líneas, ver el resumen en vivo, **editar o eliminar pedidos pendientes**, entregar o cancelar |
 | `reportes.html` | Ver ventas por período, consumo por producto y ventas por cliente y por día; **descargar CSV** de inventario, pedidos y movimientos |
@@ -38,12 +38,13 @@ Con el servidor arriba, desde la raíz del proyecto:
 npm test
 ```
 
-Ejecuta 84 pruebas de extremo a extremo (sesión, catálogo, lotes, movimientos, clientes, pedidos, reportes, CSV y empleados), crea datos temporales `E2E-<timestamp>` y los elimina al terminar.
+Ejecuta 98 pruebas de extremo a extremo (sesión, catálogo, lotes con edición/anulación/borrado, movimientos, clientes, pedidos, reportes, CSV y empleados), crea datos temporales `E2E-<timestamp>` y los elimina al terminar.
 
 ## Publicación
 La maqueta estática original se publicó en GitHub Pages, pero esta versión con API y sesión requiere un servidor Node (por ejemplo Render, Railway o un VPS) y las variables de entorno configuradas allí.
 
 ## Documentación
 - `docs/PROCESOS.md` — procesos de negocio y técnicos, con validaciones, compensaciones y deuda técnica.
+- `docs/CAPTURAS.md` — índice de las capturas de pantalla de cada procedimiento (`node scripts/capturas.js`).
 - `CHANGELOG.md` — historial de versiones.
 - `AGENTS.md` — configuración, esquema de Supabase y convenciones.

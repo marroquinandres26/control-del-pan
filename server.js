@@ -136,6 +136,14 @@ function fechaLocalDe(ts) {
   return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 }
 
+/** Error con estado HTTP para responder tras compensar una operación. */
+class ErrorNegocio extends Error {
+  constructor(estado, mensaje) {
+    super(mensaje);
+    this.estado = estado;
+  }
+}
+
 /**
  * Normaliza el rango de fechas de reportes y exportaciones.
  * Por defecto: del primer día del mes actual a hoy. Ambos extremos inclusive.
@@ -664,8 +672,331 @@ app.post("/api/lotes", requireAuth, async (req, res) => {
   }
 });
 
-/** ==================== MOVIMIENTOS ==================== */
+/**
+ * Editar un lote.
+ *
+ * Permite corregir número, fechas y observaciones. Si se envía `cantidad`,
+ * se interpreta como el nuevo saldo disponible y se registra un movimiento
+ * de `ajuste` (auditable) en lugar de sobrescribir el historial. El stock del
+ * producto se corrige por la diferencia.
+ */
+app.patch("/api/lotes/:id", requireAuth, async (req, res) => {
+  const { id } = req.params;
+  const { numero_lote, cantidad, fecha_produccion, fecha_vencimiento, observaciones } = req.body || {};
+  const cambios = {};
+  let ajuste = null;
+  let stockAjuste = null;
 
+  try {
+    const { data: lote, error } = await supabase
+      .from("lote")
+      .select("*")
+      .eq("id_lote", id)
+      .maybeSingle();
+    if (error) throw error;
+    if (!lote) {
+      return res.status(404).json({ mensaje: "Lote no encontrado." });
+    }
+
+    if (numero_lote !== undefined) {
+      const n = String(numero_lote).trim();
+      if (!n) {
+        return res.status(400).json({ mensaje: "El número de lote no puede estar vacío." });
+      }
+      if (n.length > 50) {
+        return res.status(400).json({ mensaje: "El número de lote no puede superar 50 caracteres." });
+      }
+      const { data: otro, error: errOtro } = await supabase
+        .from("lote")
+        .select("id_lote")
+        .eq("numero_lote", n)
+        .neq("id_lote", id)
+        .maybeSingle();
+      if (errOtro) throw errOtro;
+      if (otro) {
+        return res.status(409).json({ mensaje: `Ya existe un lote con el número "${n}".` });
+      }
+      cambios.numero_lote = n;
+    }
+
+    const fp = fecha_produccion !== undefined ? String(fecha_produccion) : lote.fecha_produccion;
+    const fv = fecha_vencimiento !== undefined ? String(fecha_vencimiento) : lote.fecha_vencimiento;
+    if (!fechaISOValida(fp) || !fechaISOValida(fv)) {
+      return res.status(400).json({ mensaje: "Las fechas deben tener el formato AAAA-MM-DD." });
+    }
+    if (new Date(fv) <= new Date(fp)) {
+      return res.status(400).json({ mensaje: "La fecha de vencimiento debe ser posterior a la de producción." });
+    }
+    cambios.fecha_produccion = fp;
+    cambios.fecha_vencimiento = fv;
+
+    if (observaciones !== undefined) {
+      const obs = observaciones == null ? "" : String(observaciones).trim();
+      if (obs.length > 500) {
+        return res.status(400).json({ mensaje: "Las observaciones no pueden superar 500 caracteres." });
+      }
+      cambios.observaciones = obs || null;
+    }
+
+    if (cantidad !== undefined) {
+      const nueva = Number(cantidad);
+      if (!Number.isInteger(nueva) || nueva < 0) {
+        return res.status(400).json({ mensaje: "La cantidad disponible debe ser un número entero mayor o igual a 0." });
+      }
+      const disponible = await disponibleLote(lote);
+      if (nueva !== disponible) {
+        const { data: prod, error: errProd } = await supabase
+          .from("producto")
+          .select("id_producto, nombre, stock")
+          .eq("id_producto", lote.id_producto)
+          .maybeSingle();
+        if (errProd) throw errProd;
+        if (!prod) throw new ErrorNegocio(404, "Producto del lote no encontrado.");
+
+        const stockAnterior = Number(prod.stock || 0);
+        const stockNuevo = stockAnterior + (nueva - disponible);
+        if (stockNuevo < 0) {
+          throw new ErrorNegocio(
+            400,
+            `El ajuste dejaría el stock de ${prod.nombre} en ${stockNuevo}. Revisa primero el inventario del producto.`
+          );
+        }
+
+        const { data: mov, error: errMov } = await supabase
+          .from("movimiento")
+          .insert([{
+            tipo: "ajuste",
+            cantidad: nueva,
+            motivo: `Corrección del lote ${cambios.numero_lote || lote.numero_lote}`,
+            id_lote: lote.id_lote,
+            id_empleado: req.session.user.id_empleado
+          }])
+          .select()
+          .single();
+        if (errMov) throw errMov;
+
+        const { error: errStock } = await supabase
+          .from("producto")
+          .update({ stock: stockNuevo })
+          .eq("id_producto", lote.id_producto);
+        if (errStock) {
+          await supabase.from("movimiento").delete().eq("id_movimiento", mov.id_movimiento);
+          throw errStock;
+        }
+
+        ajuste = mov;
+        stockAjuste = { id_producto: prod.id_producto, stock_anterior: stockAnterior, stock_nuevo: stockNuevo };
+      }
+    }
+
+    if (!Object.keys(cambios).length && !ajuste) {
+      return res.status(400).json({ mensaje: "No hay campos para actualizar." });
+    }
+
+    let actualizado = lote;
+    if (Object.keys(cambios).length) {
+      const { data, error: errUpd } = await supabase
+        .from("lote")
+        .update(cambios)
+        .eq("id_lote", id)
+        .select()
+        .single();
+      if (errUpd) {
+        if (ajuste) {
+          await supabase.from("movimiento").delete().eq("id_movimiento", ajuste.id_movimiento);
+          if (stockAjuste) {
+            await supabase.from("producto").update({ stock: stockAjuste.stock_anterior }).eq("id_producto", stockAjuste.id_producto);
+          }
+        }
+        throw errUpd;
+      }
+      actualizado = data;
+    }
+
+    res.json({
+      lote: actualizado,
+      disponible: await disponibleLote(actualizado),
+      ajuste: ajuste ? { id_movimiento: ajuste.id_movimiento, tipo: ajuste.tipo, cantidad: ajuste.cantidad } : null,
+      producto: stockAjuste
+    });
+  } catch (err) {
+    res.status(err.estado || 500).json({ mensaje: err.message });
+  }
+});
+
+/**
+ * Anular un lote: deja su saldo en 0 con una merma auditables y descuenta el
+ * stock del producto. El lote y su historial se conservan.
+ */
+app.post("/api/lotes/:id/anular", requireAuth, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { data: lote, error } = await supabase
+      .from("lote")
+      .select("*")
+      .eq("id_lote", id)
+      .maybeSingle();
+    if (error) throw error;
+    if (!lote) {
+      return res.status(404).json({ mensaje: "Lote no encontrado." });
+    }
+
+    const disponible = await disponibleLote(lote);
+    if (disponible <= 0) {
+      return res.status(400).json({ mensaje: "El lote no tiene unidades disponibles para anular." });
+    }
+
+    const { data: prod, error: errProd } = await supabase
+      .from("producto")
+      .select("id_producto, nombre, stock")
+      .eq("id_producto", lote.id_producto)
+      .maybeSingle();
+    if (errProd) throw errProd;
+    if (!prod) throw new ErrorNegocio(404, "Producto del lote no encontrado.");
+
+    const stockAnterior = Number(prod.stock || 0);
+    const stockNuevo = stockAnterior - disponible;
+    if (stockNuevo < 0) {
+      throw new ErrorNegocio(
+        409,
+        `El stock de ${prod.nombre} es menor que las unidades del lote (${stockAnterior} vs ${disponible}). Corrige el inventario antes de anular.`
+      );
+    }
+
+    const motivo = (req.body && req.body.motivo ? String(req.body.motivo).trim() : "") ||
+      `Anulación del lote ${lote.numero_lote}`;
+
+    const { data: mov, error: errMov } = await supabase
+      .from("movimiento")
+      .insert([{
+        tipo: "merma",
+        cantidad: disponible,
+        motivo: motivo.slice(0, 300),
+        id_lote: lote.id_lote,
+        id_empleado: req.session.user.id_empleado
+      }])
+      .select()
+      .single();
+    if (errMov) throw errMov;
+
+    const { error: errStock } = await supabase
+      .from("producto")
+      .update({ stock: stockNuevo })
+      .eq("id_producto", lote.id_producto);
+    if (errStock) {
+      await supabase.from("movimiento").delete().eq("id_movimiento", mov.id_movimiento);
+      throw errStock;
+    }
+
+    res.json({
+      mensaje: "Lote anulado.",
+      movimiento: { id_movimiento: mov.id_movimiento, tipo: mov.tipo, cantidad: mov.cantidad },
+      disponible: 0,
+      producto: { id_producto: prod.id_producto, stock_anterior: stockAnterior, stock_nuevo: stockNuevo }
+    });
+  } catch (err) {
+    res.status(err.estado || 500).json({ mensaje: err.message });
+  }
+});
+
+/**
+ * Eliminar un lote registrado por error.
+ *
+ * Solo se permite si no tiene más movimientos que la entrada de producción
+ * (nunca se consumió ni ajustó). Si ya tiene historial, hay que anularlo para
+ * conservar la trazabilidad.
+ */
+app.delete("/api/lotes/:id", requireAuth, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { data: lote, error } = await supabase
+      .from("lote")
+      .select("*")
+      .eq("id_lote", id)
+      .maybeSingle();
+    if (error) throw error;
+    if (!lote) {
+      return res.status(404).json({ mensaje: "Lote no encontrado." });
+    }
+
+    const { data: movs, error: errMovs } = await supabase
+      .from("movimiento")
+      .select("id_movimiento, tipo, motivo, cantidad")
+      .eq("id_lote", id);
+    if (errMovs) throw errMovs;
+
+    const historial = movs || [];
+    const otros = historial.filter(
+      m => !(m.tipo === "entrada" && /^Producción del lote/i.test(m.motivo || ""))
+    );
+    if (otros.length) {
+      return res.status(409).json({
+        mensaje: "El lote ya tiene movimientos registrados; anúlalo para conservar la trazabilidad."
+      });
+    }
+
+    const disponible = calcularDisponible(lote, historial);
+    const { data: prod, error: errProd } = await supabase
+      .from("producto")
+      .select("id_producto, nombre, stock")
+      .eq("id_producto", lote.id_producto)
+      .maybeSingle();
+    if (errProd) throw errProd;
+    if (!prod) throw new ErrorNegocio(404, "Producto del lote no encontrado.");
+
+    const stockAnterior = Number(prod.stock || 0);
+    const stockNuevo = stockAnterior - disponible;
+    if (stockNuevo < 0) {
+      throw new ErrorNegocio(
+        409,
+        `El stock de ${prod.nombre} es menor que las unidades del lote (${stockAnterior} vs ${disponible}). Corrige el inventario antes de eliminarlo.`
+      );
+    }
+
+    const { error: errStock } = await supabase
+      .from("producto")
+      .update({ stock: stockNuevo })
+      .eq("id_producto", lote.id_producto);
+    if (errStock) throw errStock;
+
+    if (historial.length) {
+      const { error: errDelMov } = await supabase
+        .from("movimiento")
+        .delete()
+        .in("id_movimiento", historial.map(m => m.id_movimiento));
+      if (errDelMov) {
+        await supabase.from("producto").update({ stock: stockAnterior }).eq("id_producto", lote.id_producto);
+        throw errDelMov;
+      }
+    }
+
+    const { error: errDel } = await supabase.from("lote").delete().eq("id_lote", id);
+    if (errDel) {
+      // Mejor esfuerzo: reponer el stock y la entrada de producción.
+      await supabase.from("producto").update({ stock: stockAnterior }).eq("id_producto", lote.id_producto);
+      if (historial.length) {
+        await supabase.from("movimiento").insert(historial.map(m => ({
+          tipo: m.tipo,
+          cantidad: m.cantidad,
+          motivo: m.motivo,
+          id_lote: lote.id_lote,
+          id_empleado: req.session.user.id_empleado
+        })));
+      }
+      throw errDel;
+    }
+
+    res.json({
+      mensaje: "Lote eliminado.",
+      lote: { id_lote: lote.id_lote, numero_lote: lote.numero_lote },
+      producto: { id_producto: prod.id_producto, stock_anterior: stockAnterior, stock_nuevo: stockNuevo }
+    });
+  } catch (err) {
+    res.status(err.estado || 500).json({ mensaje: err.message });
+  }
+});
+
+/** ==================== MOVIMIENTOS ==================== */
 /** Listar movimientos con lote, producto y empleado */
 app.get("/api/movimientos", requireAuth, async (req, res) => {
   try {
@@ -984,14 +1315,6 @@ app.delete("/api/clientes/:id", requireAuth, async (req, res) => {
     res.status(500).json({ mensaje: err.message });
   }
 });
-
-/** Error con estado HTTP para responder tras compensar una operación. */
-class ErrorNegocio extends Error {
-  constructor(estado, mensaje) {
-    super(mensaje);
-    this.estado = estado;
-  }
-}
 
 /**
  * Copia filas quitando su clave primaria, para reinsertarlas y que la base

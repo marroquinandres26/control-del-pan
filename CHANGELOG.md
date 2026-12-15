@@ -695,13 +695,41 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 
 ---
 
+## [v0.1.21] — 2026-12-12 — Gestión de lotes y capturas de pantalla
+
+### [Agregado]
+- **`PATCH /api/lotes/:id`** — corrige un lote sin borrar su historial:
+  - Número (único, ≤ 50 caracteres), fechas (vencimiento posterior) y observaciones (≤ 500).
+  - `cantidad` se interpreta como el **nuevo disponible**: inserta un movimiento `ajuste` (`Corrección del lote …`) y corrige el stock por la diferencia.
+  - `400` si el stock quedaría negativo, `404` si el lote no existe, `409` si el número ya está usado.
+  - Si falla la actualización, elimina el ajuste y repone el stock.
+- **`POST /api/lotes/:id/anular`** — da de baja las unidades que quedan:
+  - Registra una `merma` (`Anulación del lote …`) y resta el disponible del stock.
+  - El lote y su historial se conservan; `400` si ya está en 0 y `409` si el stock no alcanza.
+- **`DELETE /api/lotes/:id`** — elimina un lote **nunca usado** (solo tiene su entrada de producción): descuenta el disponible, borra movimientos y lote, con compensación si algo falla. `409` si ya tiene historial (hay que anularlo).
+- **`public/lote.html`** — sección **Lotes registrados** con producto, producida, disponible, vencimiento, estado y botones **Editar / Anular / Eliminar** (estos dos solo cuando aplican), más tarjetas equivalentes en móvil. El botón **Editar** abre un diálogo con número, unidades disponibles, fechas y observaciones.
+- **`scripts/capturas.js`** — genera 18 capturas reales de los procedimientos (escritorio 1440×900 y móvil 390×844) en `docs/img/procedimientos/`, con `puppeteer-core` y el Chrome del sistema. Crea un cliente temporal `CAP-DEMO` y lo elimina al terminar; no registra lotes, pedidos ni movimientos.
+- **`docs/CAPTURAS.md`** — índice de las imágenes, qué muestra cada una y a qué proceso corresponde, con instrucciones para regenerarlas.
+
+### [Modificado]
+- **`server.js`** — `class ErrorNegocio` se movió junto a los helpers (antes de las rutas); helpers reutilizados `disponibleLote()` y `calcularDisponible()`.
+- **`public/css/styles.css`** — `.acciones-lote` comparte estilo con `.acciones-pedido`.
+- **`tests/e2e.js`** — 14 pruebas nuevas: preparación de producto y lote, `PATCH` sin sesión/inexistente/fechas invertidas/número duplicado, edición de datos, ajuste de unidades con movimiento y stock, anulación (sin sesión, con unidades, sin unidades), borrado (sin sesión, inexistente, con historial y lote virgen). La limpieza ahora reintenta con un cliente de Supabase nuevo y repite el proceso completo si hubo `fetch failed`.
+
+### [Validación realizada]
+- `npm test` → **98/98 pruebas correctas**; conteos iniciales y finales iguales (3 productos, 1 lote real, 1 movimiento, 0 pedidos, 0 clientes).
+- Las capturas se generaron dos veces seguidas sin dejar datos temporales en la base.
+- `node --check` limpio en `server.js`, `tests/e2e.js` y `scripts/capturas.js`.
+
+---
+
 ## [v0.2.0] — 2026-12-11 — Próximos pasos (actualizado)
 
 ### [Estado del sistema]
 - Autenticación con sesión, guard de páginas y `requireAuth` en toda la API.
 - Catálogo de productos con alta, edición y eliminación segura (bloqueada si tiene lotes o pedidos).
 - Clientes con alta, edición y eliminación (bloqueada si tienen pedidos).
-- Lotes con movimiento de entrada y disponible calculado desde movimientos.
+- Lotes con movimiento de entrada y disponible calculado desde movimientos, con edición (ajuste auditable), anulación con merma y borrado seguro.
 - Movimientos auditables por lote (`entrada`, `salida`, `merma`, `ajuste`).
 - Clientes y pedidos con FIFO por vencimiento, factura, entrega y cancelación con reposición.
 - Pedidos pendientes editables y eliminables con recálculo de inventario.
@@ -709,7 +737,8 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 - Login con límite de 3 intentos fallidos (bloqueo de 15 min) y sesión de 1 h por inactividad.
 - Panel con KPIs, alertas de vencimiento, estado por producto y aviso de desfase.
 - Empleados con contraseña cifrada.
-- Suite E2E de **84 pruebas** ejecutable con `npm test`, con datos temporales y limpieza automática.
+- Suite E2E de **98 pruebas** ejecutable con `npm test`, con datos temporales y limpieza automática.
+- Capturas de pantalla de los procedimientos en `docs/img/procedimientos/` (índice en `docs/CAPTURAS.md`).
 - Inventario reiniciado: 0 lotes y 0 movimientos. Catálogo: 3 productos a 7200 COP con stock 0.
 
 ### [Pendiente] — Prioridad alta
@@ -797,6 +826,7 @@ Cada vez que realicen un cambio en el proyecto, agreguen una entrada nueva **al 
 - [x] `PATCH /api/productos/:id/stock` actualiza stock (legado, sin movimiento)
 - [x] **`GET /api/lotes` lista lotes con info de producto y `disponible`**
 - [x] **`POST /api/lotes` registra lote + movimiento de entrada + stock**
+- [x] **`PATCH /api/lotes/:id`, `POST /api/lotes/:id/anular` y `DELETE /api/lotes/:id`** con ajuste, merma y bloqueo por historial
 - [x] **`GET/POST /api/movimientos` con historial y compensación**
 - [x] **`GET/POST /api/clientes`**
 - [x] **`PATCH/DELETE /api/clientes/:id`** con documento único y bloqueo por pedidos
@@ -808,6 +838,8 @@ Cada vez que realicen un cambio en el proyecto, agreguen una entrada nueva **al 
 - [x] **`POST /api/empleados` con contraseña cifrada**
 - [x] Frontend: `inventario.html` con KPIs, alertas, lotes, productos, alta y edición
 - [x] **Frontend: `lote.html` registra lote → `POST /api/lotes`**
+- [x] **Frontend: `lote.html` lista, edita, anula y elimina lotes**
+- [x] **Capturas de pantalla de los procedimientos (`scripts/capturas.js` → `docs/img/procedimientos/`)**
 - [x] **Frontend: `movimiento.html` usa `POST /api/movimientos` (auditado)**
 - [x] **Frontend: `pedido.html` con resumen en vivo, alta/edición de cliente, pedidos editables y acciones de estado**
 - [x] **Frontend: `reportes.html` con filtro de fechas, tablas de ventas y descarga CSV**
@@ -820,7 +852,7 @@ Cada vez que realicen un cambio en el proyecto, agreguen una entrada nueva **al 
 - [x] **Páginas internas y API protegidas sin sesión (401 / redirect)**
 - [x] **Sesión de 1 h por inactividad y bloqueo de login tras 3 intentos**
 - [x] Documentación en `CHANGELOG.md`, `docs/PROCESOS.md` y `public/README.md`
-- [x] Pruebas E2E con `npm test` (84 pruebas, datos temporales y limpieza)
+- [x] Pruebas E2E con `npm test` (98 pruebas, datos temporales y limpieza)
 - [ ] Pruebas unitarias con Jest + Supertest
 - [ ] Commit y subida al repositorio (`git add .` + `git commit`)
 

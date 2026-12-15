@@ -14,7 +14,8 @@ Express + Supabase inventory system for a burger bun distributor. Serves static 
 ```bash
 npm install          # install deps (express, @supabase/supabase-js, dotenv)
 npm start            # runs: node server.js → http://localhost:3000
-npm test             # E2E suite (84 checks) against the running server (creates and cleans temp data)
+npm test             # E2E suite (98 checks) against the running server (creates and cleans temp data)
+node scripts/capturas.js   # screenshots of the procedures into docs/img/procedimientos/ (server must be running)
 ```
 
 ## Environment Setup (required before running)
@@ -90,6 +91,9 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 | PATCH | `/api/productos/:id/stock` | sesión | Update stock: `{cantidad, tipo}` where `tipo ∈ {entrada,salida,merma,ajuste}` |
 | GET | `/api/lotes` | sesión | List lotes with product join (`nombre`, `stock`) + computed `disponible`, ordered by created_at desc |
 | POST | `/api/lotes` | sesión | Register lote + entrada movement + update product stock. Body: `{numero_lote, id_producto, cantidad, fecha_produccion, fecha_vencimiento, observaciones}` |
+| PATCH | `/api/lotes/:id` | sesión | Edit lote `{numero_lote?, cantidad?, fecha_produccion?, fecha_vencimiento?, observaciones?}`. `cantidad` is the new available balance: it inserts an `ajuste` movement (`Corrección del lote …`) and corrects stock by the delta. `404`/`409`/`400` |
+| POST | `/api/lotes/:id/anular` | sesión | Void remaining units: inserts a `merma` (`Anulación del lote …`) and subtracts stock. `400` if nothing left, `409` if stock would go negative. Lote and history stay |
+| DELETE | `/api/lotes/:id` | sesión | Delete a lote that was never consumed (only its production `entrada`): subtracts available from stock, removes movements and lote. `409` if it has history — void it instead |
 | GET | `/api/movimientos` | sesión | Movement history with lote/product/empleado joins, ordered by fecha desc (max 200) |
 | POST | `/api/movimientos` | sesión | Register movement. Body `{id_lote, tipo, cantidad, motivo}` where `tipo ∈ {entrada,salida,ajuste,merma}`. `id_empleado` from session |
 | GET | `/api/clientes` | sesión | List clients ordered by name |
@@ -114,7 +118,7 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 ## Frontend (static, served from `public/`)
 - `index.html` — **login real** → POST `/api/login` (redirects to `inventario.html` only on success)
 - `inventario.html` — panel real: KPIs de lotes vigentes, alerta de vencimientos (≤ 3 días), aviso de desfase stock vs lotes, listado de lotes con estado, tabla de productos con filtros, **estado de vencimiento por producto** (Vigente / Por vencer / Vencido / Sin lotes) y sección **Nuevo producto** (`POST /api/productos`, stock inicial 0)
-- `lote.html` — **register lote with full traceability** → POST `/api/lotes` (loads products from GET `/api/productos`, auto-generates lote number, validates dates)
+- `lote.html` — **register lote with full traceability** → POST `/api/lotes` (loads products from GET `/api/productos`, auto-generates lote number, validates dates) + **list of registered lotes** with state and actions **Editar / Anular / Eliminar** (`PATCH`, `POST …/anular`, `DELETE`)
 - `movimiento.html` — **real movements**: loads lotes from GET `/api/lotes`, posts to POST `/api/movimientos`, shows stock + lot available and the movement history
 - `pedido.html` — **real orders**: loads clients/products/lotes, multi-line order, live summary card, FIFO lot discount, factura, edit/delete pending orders, history with estado actions
 - `reportes.html` — **reports and CSV**: date-range filter, sales KPIs, tables by product/client/day, downloads inventario/pedidos/movimientos CSV (blob fetch, redirects on 401)
@@ -122,7 +126,8 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 - `js/app.js` — shared: `window.api(path, opts)` helper (redirects to login on 401 except `/login`), form validation (`data-rules`), accessible menu, `[data-logout]` handler
 
 ## Architecture Notes
-- **Procesos documentados**: `docs/PROCESOS.md` describe el flujo completo de auth, lotes, movimientos, clientes, pedidos, reportes, panel y empleados, con validaciones, compensaciones y deuda técnica.
+- **Procesos documentados**: `docs/PROCESOS.md` describe el flujo completo de auth, lotes (alta, edición, anulación, borrado), movimientos, clientes, pedidos, reportes, panel y empleados, con validaciones, compensaciones y deuda técnica.
+- **Capturas**: `docs/CAPTURAS.md` indexa las 18 imágenes de `docs/img/procedimientos/`, generadas con `node scripts/capturas.js` (puppeteer-core + Chrome del sistema; solo crea y borra un cliente `CAP-DEMO`).
 - **CommonJS** (`"type": "commonjs"` in package.json) — use `require`, not `import`
 - **Express 5** — `app.use(express.json())` built-in body parser
 - **Supabase client** singleton at module level

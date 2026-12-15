@@ -2,10 +2,11 @@
 
 Documentación de los procesos de negocio y técnicos implementados en el sistema de inventario de la Distribuidora de Pan de Hamburguesa.
 
-- **Última actualización:** 2026-12-11
-- **Alcance:** autenticación, catálogo de productos, lotes, movimientos, clientes, pedidos, panel de inventario y empleados.
+- **Última actualización:** 2026-12-12
+- **Alcance:** autenticación, catálogo de productos, lotes (alta, edición, anulación y borrado), movimientos, clientes, pedidos, reportes, panel de inventario y empleados.
 - **Fuente de verdad:** `server.js`, `public/*.html`, `public/js/app.js` y el esquema de Supabase descrito en `AGENTS.md`.
 - **Historial de cambios:** `CHANGELOG.md`.
+- **Capturas de pantalla:** `docs/CAPTURAS.md` (se regeneran con `node scripts/capturas.js`).
 
 ---
 
@@ -163,6 +164,52 @@ La página `public/lote.html` carga los productos desde `GET /api/productos`, su
 ### 3.5 Efecto en el inventario
 
 El lote nace con su entrada registrada. Por eso `calcularDisponible` parte de 0 para lotes nuevos y reconstruye el saldo desde el historial. Los lotes antiguos sin entrada inicial usan `lote.cantidad` como saldo base.
+
+### 3.6 Edición del lote
+
+`PATCH /api/lotes/:id` permite corregir **sin borrar historial**:
+
+| Campo | Regla |
+|---|---|
+| `numero_lote` | Obligatorio si se envía; ≤ 50 caracteres; único (`409`) |
+| `fecha_produccion`, `fecha_vencimiento` | Formato `AAAA-MM-DD` y vencimiento posterior (`400`) |
+| `observaciones` | ≤ 500 caracteres; vacío → `NULL` |
+| `cantidad` | Entero ≥ 0; se interpreta como el **nuevo disponible** del lote |
+
+Si `cantidad` difiere del disponible actual:
+
+1. Se inserta un movimiento `ajuste` con motivo `Corrección del lote <numero>`.
+2. El stock del producto cambia por la diferencia (no se sobrescribe el historial).
+3. Si el stock quedaría negativo se responde `400` y no se toca nada.
+4. Si falla la actualización del lote, se elimina el ajuste y se repone el stock.
+
+La respuesta incluye `lote`, `disponible`, `ajuste` (`null` si no hubo) y `producto` con `stock_anterior`/`stock_nuevo`. En la interfaz, el botón **Editar** abre un diálogo con esos campos.
+
+### 3.7 Anulación del lote
+
+`POST /api/lotes/:id/anular` da de baja las unidades que quedan, **conservando el lote y su historial**:
+
+1. Se calcula el `disponible` real desde los movimientos.
+2. Si es 0 → `400` (“no tiene unidades disponibles para anular”).
+3. Se inserta un movimiento `merma` con motivo `Anulación del lote <numero>` (o el `motivo` recibido, ≤ 300 caracteres).
+4. Se resta ese disponible del stock del producto.
+5. Si el stock quedaría negativo → `409` con el detalle para corregir el inventario antes.
+
+Es la vía correcta para un lote vencido o retirado: queda la merma auditada y el lote en 0.
+
+### 3.8 Eliminación del lote
+
+`DELETE /api/lotes/:id` solo acepta lotes **nunca usados**: su único movimiento debe ser la entrada de producción.
+
+| Caso | Resultado |
+|---|---|
+| Lote con salidas, mermas o ajustes | `409` → hay que anularlo para conservar la trazabilidad |
+| Lote inexistente | `404` |
+| Lote sin historial posterior | `200`: se descuenta el disponible del stock, se borran sus movimientos y el lote |
+
+Si falla el borrado del lote, se repone el stock y se reinsertan los movimientos como compensación.
+
+> Capturas de estos tres flujos en `docs/CAPTURAS.md` (imágenes 06, 07 y 08).
 
 ---
 
@@ -608,6 +655,9 @@ En el panel, la columna **Acciones** incluye **Eliminar**, que pide confirmació
 | PATCH | `/api/productos/:id/stock` | Sí | `{cantidad, tipo}` | `200` (legado, sin movimiento) |
 | GET | `/api/lotes` | Sí | — | `200 []` con `disponible` |
 | POST | `/api/lotes` | Sí | `{numero_lote, id_producto, cantidad, fechas, observaciones}` | `201` |
+| PATCH | `/api/lotes/:id` | Sí | `{numero_lote?, cantidad?, fechas?, observaciones?}` | `200` con `disponible` y `ajuste`; `404`/`409` |
+| POST | `/api/lotes/:id/anular` | Sí | `{motivo?}` | `200` con merma y stock; `400`/`409` |
+| DELETE | `/api/lotes/:id` | Sí | — | `200`; `404`; `409` si tiene historial |
 | GET | `/api/movimientos` | Sí | — | `200` (máx. 200) |
 | POST | `/api/movimientos` | Sí | `{id_lote, tipo, cantidad, motivo}` | `201` |
 | GET | `/api/clientes` | Sí | — | `200 []` |
@@ -653,7 +703,7 @@ El desfase anterior (`stock: 47` vs. lotes `0`) se cerró al vaciar lotes y movi
 
 | Tema | Detalle |
 |---|---|
-| Pruebas automatizadas | No hay Jest + Supertest (la suite E2E cubre 84 casos) |
+| Pruebas automatizadas | No hay Jest + Supertest (la suite E2E cubre 98 casos) |
 | Bloqueo de login | En memoria del proceso: se reinicia con el servidor |
 | Endpoint legado | `PATCH /api/productos/:id/stock` no genera movimiento |
 | Reportes | Se agregan en memoria sobre todos los pedidos del período; sin paginación |
@@ -666,10 +716,19 @@ El desfase anterior (`stock: 47` vs. lotes `0`) se cerró al vaciar lotes y movi
 Pruebas automatizadas de extremo a extremo (servidor arriba):
 
 ```bash
-npm test        # 84 pruebas: sesión, catálogo, lotes, movimientos, clientes, pedidos, reportes y empleados
+npm test        # 98 pruebas: sesión, catálogo, lotes (alta/edición/anulación/borrado), movimientos, clientes, pedidos, reportes y empleados
 ```
 
 La suite crea datos temporales `E2E-<timestamp>`, limpia la base al terminar y compara los conteos iniciales con los finales. También admite `BASE_URL`, `E2E_CORREO` y `E2E_CLAVE` como variables de entorno.
+
+### 13.1 Capturas de pantalla
+
+```bash
+npm start
+node scripts/capturas.js    # genera docs/img/procedimientos/*.png
+```
+
+El script inicia sesión, recorre las páginas en escritorio (1440×900) y móvil (390×844) y guarda 18 imágenes descritas en `docs/CAPTURAS.md`. Solo crea un cliente temporal `CAP-DEMO` que elimina al terminar; no registra lotes, pedidos ni movimientos.
 
 Verificación manual, con el servidor detenido, desde la raíz del proyecto:
 
@@ -736,6 +795,7 @@ Cada proceso descrito aquí corresponde a una versión del `CHANGELOG.md`:
 | Edición y eliminación de clientes | v0.1.18 |
 | Edición/eliminación de pedidos, sesión de 1 h y bloqueo de login | v0.1.19 |
 | Reportes por período y exportación CSV | v0.1.20 |
+| Gestión de lotes (editar, anular, eliminar) y capturas de pantalla | v0.1.21 |
 
 ---
 
@@ -747,19 +807,22 @@ Con la base vacía, este es el orden mínimo para operar. Cada paso depende del 
 |---|---|---|---|
 | 1 | `inventario.html` → Nuevo producto | Nombre y precio | Producto con `stock: 0` |
 | 2 | `lote.html` | Lote, cantidad y fechas | Stock del producto y disponible del lote |
-| 3 | `inventario.html` | Revisar KPIs y estado | Alerta si vence en ≤ 3 días o ya venció |
-| 4 | `movimiento.html` | Entrada, salida, merma o ajuste | Historial auditable y disponible actualizado |
-| 5 | `pedido.html` → Cliente | Nombre, documento y teléfono | Cliente disponible para pedidos |
-| 6 | `pedido.html` → Pedido | Varias líneas con cantidad y precio | Descuento FIFO, detalle y factura |
-| 7 | `pedido.html` → Acciones | Entregar o cancelar | Cancelar repone lotes y stock |
-| 8 | `reportes.html` | Elegir el rango y actualizar | Ventas por día, producto y cliente |
-| 9 | `reportes.html` → Descargar CSV | Inventario, pedidos o movimientos | Archivo CSV listo para Excel |
+| 3 | `lote.html` → Acciones | Editar datos o unidades; anular o eliminar | Ajuste auditable, merma o lote borrado |
+| 4 | `inventario.html` | Revisar KPIs y estado | Alerta si vence en ≤ 3 días o ya venció |
+| 5 | `movimiento.html` | Entrada, salida, merma o ajuste | Historial auditable y disponible actualizado |
+| 6 | `pedido.html` → Cliente | Nombre, documento y teléfono | Cliente disponible para pedidos |
+| 7 | `pedido.html` → Pedido | Varias líneas con cantidad y precio | Descuento FIFO, detalle y factura |
+| 8 | `pedido.html` → Acciones | Entregar o cancelar | Cancelar repone lotes y stock |
+| 9 | `reportes.html` | Elegir el rango y actualizar | Ventas por día, producto y cliente |
+| 10 | `reportes.html` → Descargar CSV | Inventario, pedidos o movimientos | Archivo CSV listo para Excel |
 
 Reglas que conviene recordar durante el recorrido:
 
 - Un pedido **solo** consume lotes vigentes con unidades; si el producto tiene stock pero no lotes, la venta se rechaza.
 - El precio se propone desde el producto, pero puede cambiarse por línea.
 - Editar un pedido pendiente repone la versión anterior y descuenta la nueva; sus salidas anteriores quedan marcadas `(anulado)`.
+- Editar un lote solo cambia sus datos; si cambias las unidades se registra un movimiento `ajuste` y el stock se corrige por la diferencia.
+- Anular un lote deja una `merma` auditada y el lote en 0; eliminarlo solo se permite si nunca se consumió.
 - Cancelar un pedido repone inventario con movimientos `entrada` cuyo motivo es `Cancelación del pedido #<id>`.
 - Eliminar un pedido pendiente repone el inventario y lo retira del historial; los entregados y cancelados se conservan.
 - El panel compara `producto.stock` con la suma de sus lotes; si difieren, muestra una advertencia.
