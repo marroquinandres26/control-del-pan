@@ -45,6 +45,6 @@ La maqueta estática original se publicó en GitHub Pages, pero esta versión co
 
 ## Documentación
 - `docs/PROCESOS.md` — procesos de negocio y técnicos, con validaciones, compensaciones y deuda técnica.
-- `docs/CAPTURAS.md` — índice de las capturas de pantalla de cada procedimiento (`node scripts/capturas.js`).
+- `docs/CAPTURAS.md` — índice y galería de las capturas de pantalla de cada procedimiento (`npm run capturas`); también están anexadas en `docs/PROCESOS.md` (Anexo A).
 - `CHANGELOG.md` — historial de versiones.
 - `AGENTS.md` — configuración, esquema de Supabase y convenciones.

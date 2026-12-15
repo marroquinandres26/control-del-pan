@@ -6,7 +6,7 @@ Documentación de los procesos de negocio y técnicos implementados en el sistem
 - **Alcance:** autenticación, catálogo de productos, lotes (alta, edición, anulación y borrado), movimientos, clientes, pedidos, reportes, panel de inventario y empleados.
 - **Fuente de verdad:** `server.js`, `public/*.html`, `public/js/app.js` y el esquema de Supabase descrito en `AGENTS.md`.
 - **Historial de cambios:** `CHANGELOG.md`.
-- **Capturas de pantalla:** `docs/CAPTURAS.md` (se regeneran con `node scripts/capturas.js`).
+- **Capturas de pantalla:** `docs/CAPTURAS.md` (se regeneran con `npm run capturas`) y galería completa en el **Anexo A** de este documento.
 
 ---
 
@@ -725,7 +725,7 @@ La suite crea datos temporales `E2E-<timestamp>`, limpia la base al terminar y c
 
 ```bash
 npm start
-node scripts/capturas.js    # genera docs/img/procedimientos/*.png
+npm run capturas    # genera docs/img/procedimientos/*.png
 ```
 
 El script inicia sesión, recorre las páginas en escritorio (1440×900) y móvil (390×844) y guarda 18 imágenes descritas en `docs/CAPTURAS.md`. Solo crea un cliente temporal `CAP-DEMO` que elimina al terminar; no registra lotes, pedidos ni movimientos.
@@ -830,3 +830,99 @@ Reglas que conviene recordar durante el recorrido:
 ### 15.1 Qué no se puede hacer todavía
 
 - Reportes con gráficas, comparación entre períodos o exportación a PDF.
+
+---
+
+## Anexo A. Capturas de pantalla
+
+Imágenes tomadas de la aplicación real el **12/12/2026** (escritorio 1440×900 y móvil 390×844). Se regeneran con `npm start` + `npm run capturas` y el índice técnico está en `docs/CAPTURAS.md`.
+
+### A.1 Autenticación (§2)
+
+![Formulario de inicio de sesión](img/procedimientos/01-inicio-sesion.png)
+
+Ingreso con correo y contraseña. Sin sesión, las páginas internas redirigen aquí.
+
+### A.2 Panel de inventario y alertas (§8)
+
+![Panel de inventario](img/procedimientos/02-panel-inventario.png)
+
+KPIs de lotes vigentes, alerta de vencimientos (≤ 3 días) y lotes en existencia.
+
+![Panel completo](img/procedimientos/03-panel-inventario-completo.png)
+
+Productos con estado de vencimiento y aviso de desfase entre `stock` y lotes.
+
+### A.3 Catálogo de productos (§9)
+
+![Nuevo producto](img/procedimientos/04-nuevo-producto.png)
+
+Alta de producto con nombre, precio y descripción; el stock inicial es 0.
+
+### A.4 Registro y gestión de lotes (§3)
+
+![Registrar lote](img/procedimientos/05-registrar-lote.png)
+
+Alta de lote con producto, cantidad, fechas y número sugerido.
+
+![Lotes registrados](img/procedimientos/06-lotes-registrados.png)
+
+Tabla con producida, disponible, vencimiento, estado y las acciones **Editar**, **Anular** y **Eliminar**.
+
+![Lotes: página completa](img/procedimientos/07-lotes-registrados-completo.png)
+
+Formulario de alta y listado de lotes en la misma página.
+
+![Editar lote](img/procedimientos/08-editar-lote.png)
+
+Diálogo de edición: cambiar las unidades registra un `ajuste` y corrige el stock (§3.6).
+
+### A.5 Movimientos de inventario (§4)
+
+![Movimientos](img/procedimientos/09-movimientos.png)
+
+Movimiento por lote con disponible y stock a la vista.
+
+![Movimientos: página completa](img/procedimientos/10-movimientos-completo.png)
+
+Formulario e historial de entradas, salidas, mermas y ajustes.
+
+### A.6 Pedidos (§6)
+
+![Pedido](img/procedimientos/11-pedidos.png)
+
+Pedido con cliente, fecha de entrega y línea de producto; resumen en vivo.
+
+![Pedido: página completa](img/procedimientos/12-pedidos-completo.png)
+
+Pedido completo y alta de cliente en el mismo panel.
+
+### A.7 Reportes y exportación CSV (§7)
+
+![Reportes](img/procedimientos/13-reportes.png)
+
+Filtro de fechas, KPIs y tablas por producto, cliente y día.
+
+![Reportes: página completa](img/procedimientos/14-reportes-completo.png)
+
+Reporte completo con las descargas CSV de inventario, pedidos y movimientos.
+
+### A.8 Empleados (§10)
+
+![Empleados](img/procedimientos/15-empleados.png)
+
+Alta de empleado con contraseña cifrada.
+
+### A.9 Vista móvil
+
+![Panel en móvil](img/procedimientos/16-movil-inventario.png)
+
+Panel en 390×844: los indicadores pasan a tarjetas.
+
+![Lotes en móvil](img/procedimientos/17-movil-lotes.png)
+
+Lotes en móvil con las mismas acciones.
+
+![Reportes en móvil](img/procedimientos/18-movil-reportes.png)
+
+Reportes en móvil.

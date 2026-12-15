@@ -708,8 +708,9 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
   - El lote y su historial se conservan; `400` si ya está en 0 y `409` si el stock no alcanza.
 - **`DELETE /api/lotes/:id`** — elimina un lote **nunca usado** (solo tiene su entrada de producción): descuenta el disponible, borra movimientos y lote, con compensación si algo falla. `409` si ya tiene historial (hay que anularlo).
 - **`public/lote.html`** — sección **Lotes registrados** con producto, producida, disponible, vencimiento, estado y botones **Editar / Anular / Eliminar** (estos dos solo cuando aplican), más tarjetas equivalentes en móvil. El botón **Editar** abre un diálogo con número, unidades disponibles, fechas y observaciones.
-- **`scripts/capturas.js`** — genera 18 capturas reales de los procedimientos (escritorio 1440×900 y móvil 390×844) en `docs/img/procedimientos/`, con `puppeteer-core` y el Chrome del sistema. Crea un cliente temporal `CAP-DEMO` y lo elimina al terminar; no registra lotes, pedidos ni movimientos.
-- **`docs/CAPTURAS.md`** — índice de las imágenes, qué muestra cada una y a qué proceso corresponde, con instrucciones para regenerarlas.
+- **`scripts/capturas.js`** — genera 18 capturas reales de los procedimientos (escritorio 1440×900 y móvil 390×844) en `docs/img/procedimientos/`, con `puppeteer-core` y el Chrome del sistema. Crea un cliente temporal `CAP-DEMO` y lo elimina al terminar; no registra lotes, pedidos ni movimientos. Se ejecuta con `npm run capturas`.
+- **`docs/CAPTURAS.md`** — índice de las imágenes, qué muestra cada una y a qué proceso corresponde, con instrucciones para regenerarlas y galería visual.
+- **Anexo A en `docs/PROCESOS.md`** — las 18 capturas quedan anexadas al documento de procesos, agrupadas por flujo y enlazadas a su sección.
 
 ### [Modificado]
 - **`server.js`** — `class ErrorNegocio` se movió junto a los helpers (antes de las rutas); helpers reutilizados `disponibleLote()` y `calcularDisponible()`.
@@ -781,6 +782,8 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 | 2026-12-12 | Andres | **Pedidos editables y eliminables** (`PATCH`/`DELETE /api/pedidos/:id`) con recálculo FIFO, auditoría y 13 pruebas nuevas | `server.js`, `public/pedido.html`, `tests/e2e.js` | ✅ Hecho |
 | 2026-12-12 | Andres | **Sesión de 1 h por inactividad** (`rolling`) y **bloqueo de login tras 3 intentos** (15 min, `429`), con 2 pruebas nuevas | `server.js`, `tests/e2e.js` | ✅ Hecho |
 | 2026-12-12 | Andres | **Reportes por período y exportación CSV** (inventario, pedidos y movimientos) con página `reportes.html` y 10 pruebas nuevas | `server.js`, `public/reportes.html`, `public/*.html`, `tests/e2e.js` | ✅ Hecho |
+| 2026-12-12 | Andres | **Gestión de lotes**: `PATCH /api/lotes/:id` (ajuste auditable), `POST /api/lotes/:id/anular` (merma) y `DELETE /api/lotes/:id` (solo lotes vírgenes), con tabla y diálogo en `lote.html` y 14 pruebas nuevas | `server.js`, `public/lote.html`, `public/css/styles.css`, `tests/e2e.js` | ✅ Hecho |
+| 2026-12-12 | Andres | **Capturas de pantalla** de los 18 procedimientos con `scripts/capturas.js` y su índice en `docs/CAPTURAS.md` | `scripts/capturas.js`, `docs/CAPTURAS.md`, `docs/img/procedimientos/` | ✅ Hecho |
 | — | — | *(Pendiente)* Pruebas unitarias con Jest + Supertest | `tests/` | ⏳ Pendiente |
 | — | — | *(Pendiente)* Commit y subida de los cambios | Git | ⏳ Pendiente |
 
@@ -839,7 +842,7 @@ Cada vez que realicen un cambio en el proyecto, agreguen una entrada nueva **al 
 - [x] Frontend: `inventario.html` con KPIs, alertas, lotes, productos, alta y edición
 - [x] **Frontend: `lote.html` registra lote → `POST /api/lotes`**
 - [x] **Frontend: `lote.html` lista, edita, anula y elimina lotes**
-- [x] **Capturas de pantalla de los procedimientos (`scripts/capturas.js` → `docs/img/procedimientos/`)**
+- [x] **Capturas de pantalla de los procedimientos (`npm run capturas` → `docs/img/procedimientos/`), anexadas en `docs/PROCESOS.md` (Anexo A)**
 - [x] **Frontend: `movimiento.html` usa `POST /api/movimientos` (auditado)**
 - [x] **Frontend: `pedido.html` con resumen en vivo, alta/edición de cliente, pedidos editables y acciones de estado**
 - [x] **Frontend: `reportes.html` con filtro de fechas, tablas de ventas y descarga CSV**

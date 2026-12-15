@@ -12,7 +12,7 @@ cambios visuales entre versiones.
 
 ```bash
 npm start                    # terminal 1
-node scripts/capturas.js     # terminal 2
+npm run capturas             # terminal 2
 ```
 
 El script inicia sesión con la cuenta semilla, recorre las páginas y guarda
@@ -55,6 +55,99 @@ Variables opcionales:
 Las imágenes 06–08 y 17 son las que documentan la gestión de lotes: editar
 (con ajuste de unidades), anular (merma auditada) y eliminar (solo lotes nunca
 usados).
+
+## Galería
+
+### Autenticación
+
+![Formulario de inicio de sesión](img/procedimientos/01-inicio-sesion.png)
+
+*01 — Ingreso con correo y contraseña. Sin sesión, las páginas internas redirigen aquí.*
+
+### Panel de inventario
+
+![Panel con KPIs y lotes](img/procedimientos/02-panel-inventario.png)
+
+*02 — KPIs de lotes vigentes, alerta de vencimientos y lotes en existencia.*
+
+![Panel completo](img/procedimientos/03-panel-inventario-completo.png)
+
+*03 — Vista completa: productos con estado de vencimiento y aviso de desfase entre stock y lotes.*
+
+### Catálogo de productos
+
+![Nuevo producto](img/procedimientos/04-nuevo-producto.png)
+
+*04 — Alta de producto con nombre, precio y descripción. El stock inicial es 0.*
+
+### Lotes de producción
+
+![Registrar lote](img/procedimientos/05-registrar-lote.png)
+
+*05 — Alta de lote: producto, cantidad, fechas y número sugerido automáticamente.*
+
+![Lotes registrados](img/procedimientos/06-lotes-registrados.png)
+
+*06 — Lotes con producida, disponible, vencimiento, estado y acciones Editar / Anular / Eliminar.*
+
+![Lotes: página completa](img/procedimientos/07-lotes-registrados-completo.png)
+
+*07 — Formulario de alta y listado de lotes en la misma página.*
+
+![Editar lote](img/procedimientos/08-editar-lote.png)
+
+*08 — Diálogo de edición. Cambiar las unidades registra un movimiento de ajuste y corrige el stock.*
+
+### Movimientos de inventario
+
+![Movimientos](img/procedimientos/09-movimientos.png)
+
+*09 — Movimiento por lote con disponible y stock a la vista.*
+
+![Movimientos: página completa](img/procedimientos/10-movimientos-completo.png)
+
+*10 — Formulario e historial de movimientos (entrada, salida, merma, ajuste).*
+
+### Pedidos
+
+![Pedido](img/procedimientos/11-pedidos.png)
+
+*11 — Pedido con cliente, fecha de entrega y línea de producto; resumen en vivo a la derecha.*
+
+![Pedido: página completa](img/procedimientos/12-pedidos-completo.png)
+
+*12 — Pedido completo y alta de cliente en el mismo panel.*
+
+### Reportes y CSV
+
+![Reportes](img/procedimientos/13-reportes.png)
+
+*13 — Filtro de fechas, KPIs y tablas de consumo por producto, cliente y día.*
+
+![Reportes: página completa](img/procedimientos/14-reportes-completo.png)
+
+*14 — Reporte completo con los botones de descarga CSV.*
+
+### Empleados
+
+![Empleados](img/procedimientos/15-empleados.png)
+
+*15 — Alta de empleado con contraseña cifrada.*
+
+### Vista móvil
+
+![Panel en móvil](img/procedimientos/16-movil-inventario.png)
+
+*16 — Panel en 390×844: los indicadores pasan a tarjetas.*
+
+![Lotes en móvil](img/procedimientos/17-movil-lotes.png)
+
+*17 — Lotes en móvil con las mismas acciones (Editar, Anular, Eliminar).*
+
+![Reportes en móvil](img/procedimientos/18-movil-reportes.png)
+
+*18 — Reportes en móvil.*
+
 
 ## Notas
 

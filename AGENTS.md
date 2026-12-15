@@ -15,7 +15,7 @@ Express + Supabase inventory system for a burger bun distributor. Serves static 
 npm install          # install deps (express, @supabase/supabase-js, dotenv)
 npm start            # runs: node server.js → http://localhost:3000
 npm test             # E2E suite (98 checks) against the running server (creates and cleans temp data)
-node scripts/capturas.js   # screenshots of the procedures into docs/img/procedimientos/ (server must be running)
+npm run capturas     # screenshots of the procedures into docs/img/procedimientos/ (server must be running)
 ```
 
 ## Environment Setup (required before running)
@@ -127,7 +127,7 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 
 ## Architecture Notes
 - **Procesos documentados**: `docs/PROCESOS.md` describe el flujo completo de auth, lotes (alta, edición, anulación, borrado), movimientos, clientes, pedidos, reportes, panel y empleados, con validaciones, compensaciones y deuda técnica.
-- **Capturas**: `docs/CAPTURAS.md` indexa las 18 imágenes de `docs/img/procedimientos/`, generadas con `node scripts/capturas.js` (puppeteer-core + Chrome del sistema; solo crea y borra un cliente `CAP-DEMO`).
+- **Capturas**: `docs/CAPTURAS.md` indexa las 18 imágenes de `docs/img/procedimientos/`, generadas con `npm run capturas` (puppeteer-core + Chrome del sistema; solo crea y borra un cliente `CAP-DEMO`). La galería completa también está anexada en `docs/PROCESOS.md` (Anexo A).
 - **CommonJS** (`"type": "commonjs"` in package.json) — use `require`, not `import`
 - **Express 5** — `app.use(express.json())` built-in body parser
 - **Supabase client** singleton at module level
