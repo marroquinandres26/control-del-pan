@@ -16,9 +16,11 @@ npm run capturas             # terminal 2
 ```
 
 El script inicia sesión con la cuenta semilla, recorre las páginas y guarda
-las 18 imágenes. Después elimina el cliente temporal `CAP-DEMO` que usa para
-mostrar el formulario de pedidos. **No** registra lotes, pedidos ni
-movimientos, así que no altera el inventario.
+**24 imágenes**: 18 de la aplicación en `docs/img/procedimientos/`, 4 del
+repositorio en GitHub y 2 de la configuración de Git en `docs/img/publicacion/`.
+Después elimina el cliente temporal `CAP-DEMO` que usa para mostrar el
+formulario de pedidos. **No** registra lotes, pedidos ni movimientos, así que
+no altera el inventario.
 
 Variables opcionales:
 
@@ -55,8 +57,10 @@ Variables opcionales:
 | 20 | `20-github-commits.png` | Historial de commits de `main` | Publicación en GitHub |
 | 21 | `21-github-documentos.png` | Carpeta `docs/` con procesos y capturas | Publicación en GitHub |
 | 22 | `22-github-capturas.png` | Carpeta `docs/img/procedimientos/` en GitHub | Publicación en GitHub |
+| 23 | `23-git-version.png` | Salida de `git --version` | Configuración de Git |
+| 24 | `24-git-config-global.png` | Salida de `git config --global --list` | Configuración de Git |
 
-Las imágenes 19–22 viven en `docs/img/publicacion/`; el resto en `docs/img/procedimientos/`.
+Las imágenes 19–24 viven en `docs/img/publicacion/`; el resto en `docs/img/procedimientos/`.
 
 Las imágenes 06–08 y 17 son las que documentan la gestión de lotes: editar
 (con ajuste de unidades), anular (merma auditada) y eliminar (solo lotes nunca
@@ -171,6 +175,16 @@ usados).
 ![Capturas en GitHub](img/publicacion/22-github-capturas.png)
 
 *22 — Carpeta `docs/img/procedimientos/` con las imágenes de la aplicación.*
+
+### Configuración de Git
+
+![git --version](img/publicacion/23-git-version.png)
+
+*23 — Versión de Git instalada en el equipo.*
+
+![git config --global --list](img/publicacion/24-git-config-global.png)
+
+*24 — Configuración global: nombre y correo usados en los commits (sin credenciales).*
 
 
 ## Notas

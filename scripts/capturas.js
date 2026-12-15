@@ -1,13 +1,13 @@
 /**
  * Capturas de pantalla de los procedimientos — Control del Pan.
  *
- * Recorre la aplicación con una sesión real y guarda las imágenes en
- * `docs/img/procedimientos/`. Sirve para documentar los flujos sin tener que
- * repetir los pasos a mano cada vez que cambia la interfaz.
+ * Recorre la aplicación con una sesión real y guarda 18 imágenes en
+ * `docs/img/procedimientos/` (escritorio y móvil), 4 del repositorio en
+ * GitHub y 2 de la configuración de Git en `docs/img/publicacion/`.
  *
  * Uso:
- *   npm start                  # en otra terminal
- *   node scripts/capturas.js   # escritorio + móvil
+ *   npm start                # en otra terminal
+ *   npm run capturas         # o: node scripts/capturas.js
  *
  * Variables opcionales:
  *   BASE_URL          (por defecto http://localhost:3000)
@@ -22,6 +22,7 @@
  */
 const fs = require("fs");
 const path = require("path");
+const { execSync } = require("child_process");
 const puppeteer = require("puppeteer-core");
 
 const BASE = process.env.BASE_URL || "http://localhost:3000";
@@ -69,12 +70,14 @@ async function captura(page, nombre, opciones) {
   const carpeta = opts.carpeta || SALIDA;
   fs.mkdirSync(carpeta, { recursive: true });
   const destino = path.join(carpeta, nombre + ".png");
-  await page.screenshot({
+  const objetivo = opts.selector ? await page.$(opts.selector) : page;
+  if (!objetivo) throw new Error("No se encontró el selector " + opts.selector);
+  await objetivo.screenshot({
     path: destino,
-    fullPage: Boolean(opts.fullPage),
-    captureBeyondViewport: Boolean(opts.fullPage)
+    fullPage: Boolean(opts.fullPage && !opts.selector),
+    captureBeyondViewport: Boolean(opts.fullPage && !opts.selector)
   });
-  capturadas.push(path.basename(destino));
+  capturadas.push({ nombre: path.basename(destino), carpeta: path.basename(carpeta) });
   console.log("  ✓ " + path.basename(destino));
 }
 
@@ -155,6 +158,66 @@ async function capturasGitHub(browser) {
       await pagina.goto(par[1], { waitUntil: "domcontentloaded" });
       await esperar(2500);
       await captura(pagina, par[0], { carpeta: SALIDA_GITHUB });
+    }
+  } finally {
+    await pagina.close();
+  }
+}
+
+/** Ejecuta un comando de Git y devuelve su salida real (sin credenciales). */
+function salidaGit(comando) {
+  try {
+    return execSync(comando, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  } catch (e) {
+    return String((e && e.message) || e);
+  }
+}
+
+function escaparHTML(texto) {
+  return String(texto == null ? "" : texto).replace(/[&<>]/g, function (c) {
+    return { "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c];
+  });
+}
+
+/** Página HTML con aspecto de consola de PowerShell. */
+function htmlTerminal(comando, salida) {
+  return "<!DOCTYPE html><html lang=\"es\"><head><meta charset=\"utf-8\"><style>" +
+    "*{box-sizing:border-box}html,body{margin:0;background:#1e1e1e;font-family:Consolas,'Cascadia Mono','Courier New',monospace}" +
+    "body{padding:24px}.win{width:1040px;border-radius:8px;overflow:hidden;box-shadow:0 12px 34px rgba(0,0,0,.45);border:1px solid #333}" +
+    ".bar{display:flex;align-items:center;gap:8px;height:38px;padding:0 14px;background:#2b2b2b;color:#d4d4d4;font:13px 'Segoe UI',sans-serif}" +
+    ".dot{width:11px;height:11px;border-radius:50%;display:inline-block}" +
+    ".tab{margin-left:10px;background:#1e1e1e;color:#e8e8e8;padding:5px 14px;border-radius:6px 6px 0 0;font:13px 'Segoe UI',sans-serif}" +
+    ".term{margin:0;padding:22px 24px 26px;background:#0c0c0c;color:#e6e6e6;font-size:19px;line-height:1.65;min-height:190px;white-space:pre-wrap}" +
+    ".prompt{color:#f2c94c;font-weight:700}.cmd{color:#8fd3ff}.out{color:#e6e6e6}" +
+    "</style></head><body><div class=\"win\"><div class=\"bar\">" +
+    "<span class=\"dot\" style=\"background:#ff5f56\"></span><span class=\"dot\" style=\"background:#ffbd2e\"></span><span class=\"dot\" style=\"background:#27c93f\"></span>" +
+    "<span class=\"tab\">Windows PowerShell · Control del Pan</span></div>" +
+    "<pre class=\"term\"><span class=\"prompt\">PS C:\\Proyectos\\control-del-pan&gt;</span> <span class=\"cmd\">" +
+    escaparHTML(comando) + "</span>\n<span class=\"out\">" + escaparHTML(salida) + "</span></pre></div></body></html>";
+}
+
+/**
+ * Capturas de la configuración de Git en esta máquina (versión y configuración
+ * global). Se renderizan como consola a partir de la salida real de los
+ * comandos; no incluyen credenciales ni tokens.
+ */
+async function capturasGit(browser) {
+  const pagina = await browser.newPage();
+  await pagina.setViewport({ width: 1100, height: 380, deviceScaleFactor: 1 });
+
+  const comandos = [
+    ["23-git-version", "git --version"],
+    ["24-git-config-global", "git config --global --list"]
+  ];
+
+  try {
+    console.log("");
+    console.log("Configuración de Git");
+    for (const par of comandos) {
+      const salida = salidaGit(par[1]);
+      await pagina.setContent(htmlTerminal(par[1], salida), { waitUntil: "load" });
+      await esperar(250);
+      await captura(pagina, par[0], { carpeta: SALIDA_GITHUB, selector: ".win" });
     }
   } finally {
     await pagina.close();
@@ -295,6 +358,9 @@ async function main() {
 
     // 19–22 · Repositorio en GitHub
     await capturasGitHub(browser);
+
+    // 23–24 · Configuración de Git
+    await capturasGit(browser);
   } finally {
     // Limpieza: el cliente temporal no debe quedar en la base.
     if (demo && demo.id && demo.creado) {
@@ -312,8 +378,8 @@ async function main() {
   }
 
   console.log("");
-  const enProcedimientos = capturadas.filter(function (n) { return /^\d\d-(?!github)/.test(n); }).length;
-  const enPublicacion = capturadas.filter(function (n) { return /github/.test(n); }).length;
+  const enProcedimientos = capturadas.filter(function (c) { return c.carpeta === "procedimientos"; }).length;
+  const enPublicacion = capturadas.filter(function (c) { return c.carpeta === "publicacion"; }).length;
   console.log(
     capturadas.length + " capturas guardadas: " + enProcedimientos + " en docs/img/procedimientos/ y " +
     enPublicacion + " en docs/img/publicacion/"

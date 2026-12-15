@@ -709,9 +709,9 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 - **`DELETE /api/lotes/:id`** — elimina un lote **nunca usado** (solo tiene su entrada de producción): descuenta el disponible, borra movimientos y lote, con compensación si algo falla. `409` si ya tiene historial (hay que anularlo).
 - **`public/lote.html`** — sección **Lotes registrados** con producto, producida, disponible, vencimiento, estado y botones **Editar / Anular / Eliminar** (estos dos solo cuando aplican), más tarjetas equivalentes en móvil. El botón **Editar** abre un diálogo con número, unidades disponibles, fechas y observaciones.
 - **Publicación en GitHub** — repositorio público <https://github.com/marroquinandres26/control-del-pan>, rama `main` con el proyecto, la documentación y las capturas.
-- **`scripts/capturas.js`** — genera 22 capturas reales: 18 de la aplicación (escritorio 1440×900 y móvil 390×844) en `docs/img/procedimientos/` y 4 del repositorio en GitHub en `docs/img/publicacion/`, con `puppeteer-core` y el Chrome del sistema. Crea un cliente temporal `CAP-DEMO` y lo elimina al terminar; no registra lotes, pedidos ni movimientos. Se ejecuta con `npm run capturas`.
+- **`scripts/capturas.js`** — genera 24 capturas reales: 18 de la aplicación (escritorio 1440×900 y móvil 390×844) en `docs/img/procedimientos/`, 4 del repositorio en GitHub y 2 de la configuración de Git (`git --version` y `git config --global --list`) en `docs/img/publicacion/`, con `puppeteer-core` y el Chrome del sistema. Crea un cliente temporal `CAP-DEMO` y lo elimina al terminar; no registra lotes, pedidos ni movimientos. Se ejecuta con `npm run capturas`.
 - **`docs/CAPTURAS.md`** — índice de las imágenes, qué muestra cada una y a qué proceso corresponde, con instrucciones para regenerarlas y galería visual.
-- **Anexo A en `docs/PROCESOS.md`** — las 22 capturas quedan anexadas al documento de procesos, agrupadas por flujo, más el enlace al repositorio y cómo clonarlo.
+- **Anexo A en `docs/PROCESOS.md`** — las 24 capturas quedan anexadas al documento de procesos, agrupadas por flujo, más la publicación en GitHub (A.10) y la configuración de Git (A.11).
 
 ### [Modificado]
 - **`server.js`** — `class ErrorNegocio` se movió junto a los helpers (antes de las rutas); helpers reutilizados `disponibleLote()` y `calcularDisponible()`.
@@ -720,7 +720,7 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 
 ### [Validación realizada]
 - `npm test` → **98/98 pruebas correctas**; conteos iniciales y finales iguales (3 productos, 1 lote real, 1 movimiento, 0 pedidos, 0 clientes).
-- Las 22 capturas se generaron con `npm run capturas` sin dejar datos temporales en la base.
+- Las 24 capturas se generaron con `npm run capturas` sin dejar datos temporales en la base.
 - `node --check` limpio en `server.js`, `tests/e2e.js` y `scripts/capturas.js`.
 
 ---
@@ -786,6 +786,7 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 | 2026-12-12 | Andres | **Gestión de lotes**: `PATCH /api/lotes/:id` (ajuste auditable), `POST /api/lotes/:id/anular` (merma) y `DELETE /api/lotes/:id` (solo lotes vírgenes), con tabla y diálogo en `lote.html` y 14 pruebas nuevas | `server.js`, `public/lote.html`, `public/css/styles.css`, `tests/e2e.js` | ✅ Hecho |
 | 2026-12-12 | Andres | **Capturas de pantalla** de los 18 procedimientos con `scripts/capturas.js` y su índice en `docs/CAPTURAS.md` | `scripts/capturas.js`, `docs/CAPTURAS.md`, `docs/img/procedimientos/` | ✅ Hecho |
 | 2026-12-12 | Andres | **Publicación en GitHub** (`marroquinandres26/control-del-pan`, rama `main`) y 4 capturas del repositorio anexadas en el Anexo A | `docs/img/publicacion/`, `docs/PROCESOS.md`, `docs/CAPTURAS.md` | ✅ Hecho |
+| 2026-12-12 | Andres | **Capturas de Git** (`git --version` y `git config --global --list`) anexadas en A.11, generadas desde la salida real de los comandos | `scripts/capturas.js`, `docs/img/publicacion/`, `docs/PROCESOS.md` | ✅ Hecho |
 | — | — | *(Pendiente)* Pruebas unitarias con Jest + Supertest | `tests/` | ⏳ Pendiente |
 
 ---
@@ -843,7 +844,7 @@ Cada vez que realicen un cambio en el proyecto, agreguen una entrada nueva **al 
 - [x] Frontend: `inventario.html` con KPIs, alertas, lotes, productos, alta y edición
 - [x] **Frontend: `lote.html` registra lote → `POST /api/lotes`**
 - [x] **Frontend: `lote.html` lista, edita, anula y elimina lotes**
-- [x] **Capturas de pantalla (`npm run capturas` → 18 de la app en `docs/img/procedimientos/` y 4 del repositorio en `docs/img/publicacion/`), anexadas en `docs/PROCESOS.md` (Anexo A)**
+- [x] **Capturas de pantalla (`npm run capturas` → 18 de la app, 4 del repositorio y 2 de la configuración de Git), anexadas en `docs/PROCESOS.md` (Anexo A)**
 - [x] **Repositorio publicado en GitHub** (`marroquinandres26/control-del-pan`, rama `main`)
 - [x] **Frontend: `movimiento.html` usa `POST /api/movimientos` (auditado)**
 - [x] **Frontend: `pedido.html` con resumen en vivo, alta/edición de cliente, pedidos editables y acciones de estado**

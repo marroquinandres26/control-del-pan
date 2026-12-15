@@ -127,7 +127,7 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 
 ## Architecture Notes
 - **Procesos documentados**: `docs/PROCESOS.md` describe el flujo completo de auth, lotes (alta, edición, anulación, borrado), movimientos, clientes, pedidos, reportes, panel y empleados, con validaciones, compensaciones y deuda técnica.
-- **Capturas**: `docs/CAPTURAS.md` indexa las 22 imágenes (18 de la app en `docs/img/procedimientos/` y 4 del repositorio en `docs/img/publicacion/`), generadas con `npm run capturas` (puppeteer-core + Chrome del sistema; solo crea y borra un cliente `CAP-DEMO`). La galería completa también está anexada en `docs/PROCESOS.md` (Anexo A).
+- **Capturas**: `docs/CAPTURAS.md` indexa las 24 imágenes (18 de la app, 4 del repositorio y 2 de la configuración de Git), generadas con `npm run capturas` (puppeteer-core + Chrome del sistema; solo crea y borra un cliente `CAP-DEMO`). La galería completa también está anexada en `docs/PROCESOS.md` (Anexo A).
 - **Repositorio**: <https://github.com/marroquinandres26/control-del-pan> (rama `main`).
 - **CommonJS** (`"type": "commonjs"` in package.json) — use `require`, not `import`
 - **Express 5** — `app.use(express.json())` built-in body parser

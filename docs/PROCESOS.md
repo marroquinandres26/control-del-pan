@@ -728,7 +728,7 @@ npm start
 npm run capturas    # genera docs/img/procedimientos/*.png
 ```
 
-El script inicia sesión, recorre las páginas en escritorio (1440×900) y móvil (390×844) y guarda 18 imágenes descritas en `docs/CAPTURAS.md`. Solo crea un cliente temporal `CAP-DEMO` que elimina al terminar; no registra lotes, pedidos ni movimientos.
+El script inicia sesión, recorre las páginas en escritorio (1440×900) y móvil (390×844) y guarda **24 imágenes** descritas en `docs/CAPTURAS.md`: 18 de la aplicación, 4 del repositorio en GitHub y 2 de la configuración de Git. Solo crea un cliente temporal `CAP-DEMO` que elimina al terminar; no registra lotes, pedidos ni movimientos.
 
 Verificación manual, con el servidor detenido, desde la raíz del proyecto:
 
@@ -835,7 +835,7 @@ Reglas que conviene recordar durante el recorrido:
 
 ## Anexo A. Capturas de pantalla
 
-Imágenes tomadas de la aplicación real el **12/12/2026** (escritorio 1440×900 y móvil 390×844), más cuatro capturas del repositorio publicado. Se regeneran con `npm start` + `npm run capturas` y el índice técnico está en `docs/CAPTURAS.md`.
+Imágenes tomadas de la aplicación real el **12/12/2026** (escritorio 1440×900 y móvil 390×844), más cuatro capturas del repositorio publicado y dos de la configuración de Git. Se regeneran con `npm start` + `npm run capturas` y el índice técnico está en `docs/CAPTURAS.md`.
 
 ### A.1 Autenticación (§2)
 
@@ -955,3 +955,15 @@ cd control-del-pan
 npm install
 npm start
 ```
+
+### A.11 Configuración de Git
+
+Capturas de la salida real de los comandos en esta máquina (se regeneran junto con las demás):
+
+![git --version](img/publicacion/23-git-version.png)
+
+Versión de Git instalada: `git version 2.56.1.windows.2`.
+
+![git config --global --list](img/publicacion/24-git-config-global.png)
+
+Configuración global usada en los commits: `user.name` y `user.email`. No incluye credenciales ni tokens.
