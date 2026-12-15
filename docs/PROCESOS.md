@@ -835,7 +835,7 @@ Reglas que conviene recordar durante el recorrido:
 
 ## Anexo A. Capturas de pantalla
 
-Imágenes tomadas de la aplicación real el **12/12/2026** (escritorio 1440×900 y móvil 390×844). Se regeneran con `npm start` + `npm run capturas` y el índice técnico está en `docs/CAPTURAS.md`.
+Imágenes tomadas de la aplicación real el **12/12/2026** (escritorio 1440×900 y móvil 390×844), más cuatro capturas del repositorio publicado. Se regeneran con `npm start` + `npm run capturas` y el índice técnico está en `docs/CAPTURAS.md`.
 
 ### A.1 Autenticación (§2)
 
@@ -926,3 +926,32 @@ Lotes en móvil con las mismas acciones.
 ![Reportes en móvil](img/procedimientos/18-movil-reportes.png)
 
 Reportes en móvil.
+
+### A.10 Publicación en GitHub
+
+Repositorio público: <https://github.com/marroquinandres26/control-del-pan>
+
+![Repositorio en GitHub](img/publicacion/19-github-repositorio.png)
+
+Portada del repositorio con el último commit, las carpetas del proyecto y el historial de 12 commits.
+
+![Historial de commits](img/publicacion/20-github-commits.png)
+
+Historial de la rama `main`, con cada bloque de trabajo documentado.
+
+![Documentación en GitHub](img/publicacion/21-github-documentos.png)
+
+Carpeta `docs/` con `PROCESOS.md`, `CAPTURAS.md` y las imágenes.
+
+![Capturas en GitHub](img/publicacion/22-github-capturas.png)
+
+Carpeta `docs/img/procedimientos/` con las 18 capturas de la aplicación.
+
+Para obtener el proyecto:
+
+```bash
+git clone https://github.com/marroquinandres26/control-del-pan.git
+cd control-del-pan
+npm install
+npm start
+```

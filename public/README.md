@@ -43,6 +43,12 @@ Ejecuta 98 pruebas de extremo a extremo (sesión, catálogo, lotes con edición/
 ## Publicación
 La maqueta estática original se publicó en GitHub Pages, pero esta versión con API y sesión requiere un servidor Node (por ejemplo Render, Railway o un VPS) y las variables de entorno configuradas allí.
 
+Repositorio: <https://github.com/marroquinandres26/control-del-pan>
+
+```bash
+git clone https://github.com/marroquinandres26/control-del-pan.git
+```
+
 ## Documentación
 - `docs/PROCESOS.md` — procesos de negocio y técnicos, con validaciones, compensaciones y deuda técnica.
 - `docs/CAPTURAS.md` — índice y galería de las capturas de pantalla de cada procedimiento (`npm run capturas`); también están anexadas en `docs/PROCESOS.md` (Anexo A).

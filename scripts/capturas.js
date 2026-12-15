@@ -15,6 +15,7 @@
  *   CAPTURA_CLAVE     (por defecto la clave semilla)
  *   CHROME_PATH       ruta al ejecutable de Chrome/Edge
  *   SOLO              filtra por prefijo de archivo, ej. SOLO=05
+ *   REPO_URL          repositorio para las capturas 19–22 (por defecto el de GitHub)
  *
  * No crea pedidos ni lotes: solo un cliente temporal `Restaurante Demo`
  * que se elimina al terminar.
@@ -28,6 +29,8 @@ const CORREO = process.env.CAPTURA_CORREO || "admin@controlpan.com";
 const CLAVE = process.env.CAPTURA_CLAVE || "Admin1234";
 const SOLO = process.env.SOLO || "";
 const SALIDA = path.join(__dirname, "..", "docs", "img", "procedimientos");
+const SALIDA_GITHUB = path.join(__dirname, "..", "docs", "img", "publicacion");
+const REPO_URL = process.env.REPO_URL || "https://github.com/marroquinandres26/control-del-pan";
 
 const CANDIDATOS = [
   process.env.CHROME_PATH,
@@ -63,7 +66,9 @@ function esperar(ms) {
 async function captura(page, nombre, opciones) {
   const opts = opciones || {};
   if (SOLO && nombre.indexOf(SOLO) !== 0) return;
-  const destino = path.join(SALIDA, nombre + ".png");
+  const carpeta = opts.carpeta || SALIDA;
+  fs.mkdirSync(carpeta, { recursive: true });
+  const destino = path.join(carpeta, nombre + ".png");
   await page.screenshot({
     path: destino,
     fullPage: Boolean(opts.fullPage),
@@ -126,9 +131,38 @@ async function clienteDemo(page) {
   });
 }
 
+/**
+ * Capturas del repositorio publicado en GitHub (páginas públicas).
+ * Documentan la entrega: repositorio, historial de commits, documentación y
+ * la carpeta de capturas.
+ */
+async function capturasGitHub(browser) {
+  const pagina = await browser.newPage();
+  await pagina.setViewport({ width: 1440, height: 950, deviceScaleFactor: 1 });
+  pagina.setDefaultTimeout(45000);
+
+  const destinos = [
+    ["19-github-repositorio", REPO_URL],
+    ["20-github-commits", REPO_URL + "/commits/main"],
+    ["21-github-documentos", REPO_URL + "/tree/main/docs"],
+    ["22-github-capturas", REPO_URL + "/tree/main/docs/img/procedimientos"]
+  ];
+
+  try {
+    console.log("");
+    console.log("Repositorio: " + REPO_URL);
+    for (const par of destinos) {
+      await pagina.goto(par[1], { waitUntil: "domcontentloaded" });
+      await esperar(2500);
+      await captura(pagina, par[0], { carpeta: SALIDA_GITHUB });
+    }
+  } finally {
+    await pagina.close();
+  }
+}
+
 async function main() {
   fs.mkdirSync(SALIDA, { recursive: true });
-
   const browser = await puppeteer.launch({
     executablePath: rutaChrome(),
     headless: true,
@@ -258,6 +292,9 @@ async function main() {
     await abrir(page, "/reportes.html", "#kpis");
     await esperar(600);
     await captura(page, "18-movil-reportes");
+
+    // 19–22 · Repositorio en GitHub
+    await capturasGitHub(browser);
   } finally {
     // Limpieza: el cliente temporal no debe quedar en la base.
     if (demo && demo.id && demo.creado) {
@@ -275,7 +312,12 @@ async function main() {
   }
 
   console.log("");
-  console.log(capturadas.length + " capturas guardadas en docs/img/procedimientos/");
+  const enProcedimientos = capturadas.filter(function (n) { return /^\d\d-(?!github)/.test(n); }).length;
+  const enPublicacion = capturadas.filter(function (n) { return /github/.test(n); }).length;
+  console.log(
+    capturadas.length + " capturas guardadas: " + enProcedimientos + " en docs/img/procedimientos/ y " +
+    enPublicacion + " en docs/img/publicacion/"
+  );
 }
 
 main().catch(function (e) {

@@ -4,7 +4,7 @@ Imágenes de los procedimientos del sistema tomadas desde la aplicación real
 (no son maquetas). Sirven para la entrega, el manual de usuario y para revisar
 cambios visuales entre versiones.
 
-- **Ubicación:** `docs/img/procedimientos/`
+- **Ubicación:** `docs/img/procedimientos/` (aplicación) y `docs/img/publicacion/` (repositorio en GitHub)
 - **Última generación:** 2026-12-12
 - **Formato:** PNG, escritorio 1440×900 y móvil 390×844
 
@@ -51,6 +51,12 @@ Variables opcionales:
 | 16 | `16-movil-inventario.png` | Panel en móvil (KPIs en tarjetas) | Panel responsive (§8) |
 | 17 | `17-movil-lotes.png` | Lotes en móvil: tarjetas con acciones | Gestión de lotes (§3.6–3.8) |
 | 18 | `18-movil-reportes.png` | Reportes en móvil | Reportes responsive (§7) |
+| 19 | `19-github-repositorio.png` | Portada del repositorio público con el último commit | Publicación en GitHub |
+| 20 | `20-github-commits.png` | Historial de commits de `main` | Publicación en GitHub |
+| 21 | `21-github-documentos.png` | Carpeta `docs/` con procesos y capturas | Publicación en GitHub |
+| 22 | `22-github-capturas.png` | Carpeta `docs/img/procedimientos/` en GitHub | Publicación en GitHub |
+
+Las imágenes 19–22 viven en `docs/img/publicacion/`; el resto en `docs/img/procedimientos/`.
 
 Las imágenes 06–08 y 17 son las que documentan la gestión de lotes: editar
 (con ajuste de unidades), anular (merma auditada) y eliminar (solo lotes nunca
@@ -147,6 +153,24 @@ usados).
 ![Reportes en móvil](img/procedimientos/18-movil-reportes.png)
 
 *18 — Reportes en móvil.*
+
+### Publicación en GitHub
+
+![Repositorio](img/publicacion/19-github-repositorio.png)
+
+*19 — Repositorio público `marroquinandres26/control-del-pan` con el último commit.*
+
+![Commits](img/publicacion/20-github-commits.png)
+
+*20 — Historial de commits de la rama `main`.*
+
+![Documentación](img/publicacion/21-github-documentos.png)
+
+*21 — Carpeta `docs/` con procesos, capturas e imágenes.*
+
+![Capturas en GitHub](img/publicacion/22-github-capturas.png)
+
+*22 — Carpeta `docs/img/procedimientos/` con las imágenes de la aplicación.*
 
 
 ## Notas
