@@ -725,7 +725,37 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 
 ---
 
-## [v0.2.0] — 2026-12-11 — Próximos pasos (actualizado)
+## [v0.1.22] — 2026-12-14 — Gestión de empleados
+
+### [Agregado]
+- **`GET /api/empleados`** — lista las cuentas con el nombre del cargo resuelto en memoria. Nunca devuelve `password_hash`. Incluye `activo` cuando la columna existe.
+- **`PATCH /api/empleados/:id`** — edita nombres, apellidos, cédula, fecha de nacimiento, correo y cargo:
+  - Nombres y apellidos de 1 a 100 caracteres; cédula de 6 a 10 dígitos; correo válido.
+  - `409` si el correo o la cédula ya pertenecen a otra cuenta; `404` si no existe; `400` si no hay cambios.
+- **`PATCH /api/empleados/:id/clave`** — cambia la contraseña (mínimo 8 caracteres) y la vuelve a cifrar con bcrypt; nunca se devuelve.
+- **`PATCH /api/empleados/:id/estado`** — activa o desactiva la cuenta con `{activo}`:
+  - No permite desactivar la propia cuenta (`400`).
+  - `409` si dejaría la empresa sin administradores activos.
+  - Si falta la columna `empleado.activo`, responde `409` con el `ALTER TABLE` pendiente.
+- **`DELETE /api/empleados/:id`** — elimina una cuenta solo si no tiene movimientos ni pedidos; no permite eliminarse a sí mismo y conserva al menos un administrador activo. Con historial, la alternativa es **desactivar**.
+- **Login de cuentas desactivadas** — con la contraseña correcta responde `403` («El usuario está desactivado») y no crea sesión; una contraseña incorrecta sigue siendo `401` genérico.
+- **`public/empleado.html`** — sección **Empleados registrados** con tabla en escritorio y tarjetas en móvil: estado (Activo/Inactivo) y acciones **Editar**, **Cambiar contraseña**, **Activar / Desactivar** y **Eliminar**. Diálogos con validación y mensajes de resultado. Si la columna `activo` no existe, oculta los botones de estado y explica la migración.
+- **Migración opcional documentada** — `ALTER TABLE empleado ADD COLUMN IF NOT EXISTS activo BOOLEAN NOT NULL DEFAULT TRUE;` en `AGENTS.md`, `docs/PROCESOS.md` y el propio panel.
+
+### [Modificado]
+- **`server.js`** — el login lee la fila con `select("*")` para tolerar la ausencia de `activo`; la resolución de cargo del alta se extrajo a `resolverCargoId()` y se reutiliza en la edición. Helpers nuevos: `soportaActivoEmpleado()`, `listarEmpleados()`, `empleadoConCargo()` y `activosDelCargo()`.
+- **`public/css/styles.css`** — `.acciones-empleado` comparte el estilo compacto de `.acciones-lote` y `.acciones-pedido`.
+- **`scripts/capturas.js`** — nueva captura `15b-empleados-gestion.png` (25 en total: 19 de la app, 4 de GitHub y 2 de Git). Crea y elimina el empleado temporal `cap-demo@controlpan.com`.
+- **`tests/e2e.js`** — 15 pruebas nuevas: listado sin sesión y con cargo, edición (sin sesión, inexistente, cédula inválida, datos válidos, correo duplicado), cambio de contraseña (corta y login con la nueva), estado (sin sesión, valor no booleano, propia cuenta) y borrado (sin sesión y cuenta sin historial). Si existe `activo`, comprueba que desactivar bloquea el login y reactivar lo habilita; si no, comprueba el `409` con el SQL.
+- **Documentación** — `AGENTS.md` (esquema, endpoints, gotcha 12, capturas), `docs/PROCESOS.md` (§10 reescrito con la gestión, matriz de endpoints, estado y pendientes, Anexo A.8), `docs/CAPTURAS.md` (25 filas) y `public/README.md`.
+
+### [Validación realizada]
+- `npm test` → **113/113 pruebas correctas**; conteos iniciales y finales iguales (3 productos, 1 lote real, 1 movimiento, 0 pedidos, 0 clientes).
+- Con la columna `activo` aún sin crear, la suite verifica el camino alternativo (`409` con el SQL) y el resto de la gestión queda cubierto.
+- `node --check` limpio en `server.js`, `tests/e2e.js` y `scripts/capturas.js`.
+- `npm run capturas` → **25 imágenes** (incluye `15b-empleados-gestion.png`); el cliente y el empleado temporales se eliminan al terminar y la base queda con 3 productos, 1 lote, 1 movimiento, 0 pedidos, 0 clientes y 1 empleado.
+
+---
 
 ### [Estado del sistema]
 - Autenticación con sesión, guard de páginas y `requireAuth` en toda la API.
@@ -738,8 +768,8 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 - Reportes de ventas por período, producto, cliente y día, con exportación CSV de inventario, pedidos y movimientos.
 - Login con límite de 3 intentos fallidos (bloqueo de 15 min) y sesión de 1 h por inactividad.
 - Panel con KPIs, alertas de vencimiento, estado por producto y aviso de desfase.
-- Empleados con contraseña cifrada.
-- Suite E2E de **98 pruebas** ejecutable con `npm test`, con datos temporales y limpieza automática.
+- Empleados con contraseña cifrada y gestión de cuentas (editar, cambiar contraseña, activar/desactivar, eliminar con historial protegido).
+- Suite E2E de **113 pruebas** ejecutable con `npm test`, con datos temporales y limpieza automática.
 - Capturas de pantalla de los procedimientos en `docs/img/procedimientos/` (índice en `docs/CAPTURAS.md`).
 - Inventario reiniciado: 0 lotes y 0 movimientos. Catálogo: 3 productos a 7200 COP con stock 0.
 
@@ -787,6 +817,8 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 | 2026-12-12 | Andres | **Capturas de pantalla** de los 18 procedimientos con `scripts/capturas.js` y su índice en `docs/CAPTURAS.md` | `scripts/capturas.js`, `docs/CAPTURAS.md`, `docs/img/procedimientos/` | ✅ Hecho |
 | 2026-12-12 | Andres | **Publicación en GitHub** (`marroquinandres26/control-del-pan`, rama `main`) y 4 capturas del repositorio anexadas en el Anexo A | `docs/img/publicacion/`, `docs/PROCESOS.md`, `docs/CAPTURAS.md` | ✅ Hecho |
 | 2026-12-12 | Andres | **Capturas de Git** (`git --version` y `git config --global --list`) anexadas en A.11, generadas desde la salida real de los comandos | `scripts/capturas.js`, `docs/img/publicacion/`, `docs/PROCESOS.md` | ✅ Hecho |
+| 2026-12-14 | Andres | **Gestión de empleados**: `GET /api/empleados`, `PATCH` (datos), `PATCH …/clave`, `PATCH …/estado` (con guardas de auto-desactivación y último administrador) y `DELETE` (solo sin historial); tabla, tarjetas y diálogos en `empleado.html`; login rechaza cuentas desactivadas (`403`) y 15 pruebas nuevas | `server.js`, `public/empleado.html`, `public/css/styles.css`, `tests/e2e.js`, `scripts/capturas.js` | ✅ Hecho |
+| — | — | *(Pendiente)* Ejecutar en Supabase `ALTER TABLE empleado ADD COLUMN IF NOT EXISTS activo BOOLEAN NOT NULL DEFAULT TRUE;` para habilitar Activar/Desactivar | Supabase | ⏳ Pendiente |
 | — | — | *(Pendiente)* Pruebas unitarias con Jest + Supertest | `tests/` | ⏳ Pendiente |
 
 ---
@@ -841,15 +873,16 @@ Cada vez que realicen un cambio en el proyecto, agreguen una entrada nueva **al 
 - [x] **`GET /api/reportes`** con resumen, por producto, por cliente y por día
 - [x] **`GET /api/exportar/inventario.csv`, `pedidos.csv` y `movimientos.csv`** con BOM y separador `;`
 - [x] **`POST /api/empleados` con contraseña cifrada**
+- [x] **`GET/PATCH/DELETE /api/empleados` y `PATCH …/clave` y `…/estado`** con lista, edición, contraseña, activación y borrado protegido
 - [x] Frontend: `inventario.html` con KPIs, alertas, lotes, productos, alta y edición
 - [x] **Frontend: `lote.html` registra lote → `POST /api/lotes`**
 - [x] **Frontend: `lote.html` lista, edita, anula y elimina lotes**
-- [x] **Capturas de pantalla (`npm run capturas` → 18 de la app, 4 del repositorio y 2 de la configuración de Git), anexadas en `docs/PROCESOS.md` (Anexo A)**
+- [x] **Capturas de pantalla (`npm run capturas` → 19 de la app, 4 del repositorio y 2 de la configuración de Git), anexadas en `docs/PROCESOS.md` (Anexo A)**
 - [x] **Repositorio publicado en GitHub** (`marroquinandres26/control-del-pan`, rama `main`)
 - [x] **Frontend: `movimiento.html` usa `POST /api/movimientos` (auditado)**
 - [x] **Frontend: `pedido.html` con resumen en vivo, alta/edición de cliente, pedidos editables y acciones de estado**
 - [x] **Frontend: `reportes.html` con filtro de fechas, tablas de ventas y descarga CSV**
-- [x] **Frontend: `empleado.html` → `POST /api/empleados`**
+- [x] **Frontend: `empleado.html` → `POST /api/empleados` + gestión de cuentas (editar, contraseña, estado y borrado)**
 - [x] Variables de entorno en `.env` (no commiteado): `SUPABASE_URL`, `SUPABASE_KEY`, `SESSION_SECRET`, `PORT`
 - [x] Tablas `producto`, `categoria`, `lote`, `movimiento`, `cliente`, `pedido`, `detalle_pedido`, `factura`, `empleado`, `cargo`
 - [x] **Columna `empleado.password_hash` + empleado semilla**
@@ -858,7 +891,7 @@ Cada vez que realicen un cambio en el proyecto, agreguen una entrada nueva **al 
 - [x] **Páginas internas y API protegidas sin sesión (401 / redirect)**
 - [x] **Sesión de 1 h por inactividad y bloqueo de login tras 3 intentos**
 - [x] Documentación en `CHANGELOG.md`, `docs/PROCESOS.md` y `public/README.md`
-- [x] Pruebas E2E con `npm test` (98 pruebas, datos temporales y limpieza)
+- [x] Pruebas E2E con `npm test` (113 pruebas, datos temporales y limpieza)
 - [ ] Pruebas unitarias con Jest + Supertest
 - [ ] Commit y subida al repositorio (`git add .` + `git commit`)
 

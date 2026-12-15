@@ -5,7 +5,7 @@ Imágenes de los procedimientos del sistema tomadas desde la aplicación real
 cambios visuales entre versiones.
 
 - **Ubicación:** `docs/img/procedimientos/` (aplicación) y `docs/img/publicacion/` (repositorio en GitHub)
-- **Última generación:** 2026-12-12
+- **Última generación:** 2026-12-14
 - **Formato:** PNG, escritorio 1440×900 y móvil 390×844
 
 ## Cómo regenerarlas
@@ -16,11 +16,11 @@ npm run capturas             # terminal 2
 ```
 
 El script inicia sesión con la cuenta semilla, recorre las páginas y guarda
-**24 imágenes**: 18 de la aplicación en `docs/img/procedimientos/`, 4 del
+**25 imágenes**: 19 de la aplicación en `docs/img/procedimientos/`, 4 del
 repositorio en GitHub y 2 de la configuración de Git en `docs/img/publicacion/`.
-Después elimina el cliente temporal `CAP-DEMO` que usa para mostrar el
-formulario de pedidos. **No** registra lotes, pedidos ni movimientos, así que
-no altera el inventario.
+Después elimina el cliente temporal `CAP-DEMO` y el empleado
+`cap-demo@controlpan.com` que usa para mostrar los formularios. **No** registra
+lotes, pedidos ni movimientos, así que no altera el inventario.
 
 Variables opcionales:
 
@@ -50,6 +50,7 @@ Variables opcionales:
 | 13 | `13-reportes.png` | Filtro de fechas, KPIs y tablas del período | Reportes (§7) |
 | 14 | `14-reportes-completo.png` | Reporte completo con botones de descarga CSV | Reportes y CSV (§7) |
 | 15 | `15-empleados.png` | Formulario de alta de empleado con contraseña | Empleados (§10) |
+| 15b | `15b-empleados-gestion.png` | Empleados registrados con acciones de edición, contraseña, estado y borrado | Gestión de empleados (§10.4) |
 | 16 | `16-movil-inventario.png` | Panel en móvil (KPIs en tarjetas) | Panel responsive (§8) |
 | 17 | `17-movil-lotes.png` | Lotes en móvil: tarjetas con acciones | Gestión de lotes (§3.6–3.8) |
 | 18 | `18-movil-reportes.png` | Reportes en móvil | Reportes responsive (§7) |
@@ -65,6 +66,9 @@ Las imágenes 19–24 viven en `docs/img/publicacion/`; el resto en `docs/img/pr
 Las imágenes 06–08 y 17 son las que documentan la gestión de lotes: editar
 (con ajuste de unidades), anular (merma auditada) y eliminar (solo lotes nunca
 usados).
+
+Las imágenes 15 y 15b documentan empleados: alta con contraseña cifrada y
+gestión de cuentas (editar, contraseña, estado y borrado protegido).
 
 ## Galería
 
@@ -143,6 +147,10 @@ usados).
 ![Empleados](img/procedimientos/15-empleados.png)
 
 *15 — Alta de empleado con contraseña cifrada.*
+
+![Gestión de empleados](img/procedimientos/15b-empleados-gestion.png)
+
+*15b — Empleados registrados: editar, cambiar contraseña, activar/desactivar y eliminar.*
 
 ### Vista móvil
 

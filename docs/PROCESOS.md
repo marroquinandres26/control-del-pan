@@ -616,13 +616,13 @@ En el panel, la columna **Acciones** incluye **Eliminar**, que pide confirmació
 
 ---
 
-## 10. Proceso: registro de empleados
+## 10. Proceso: empleados
 
-### 10.1 Entrada
+### 10.1 Registro
 
 `POST /api/empleados` con `{ nombres, apellidos, cedula, fecha_nacimiento, correo, clave, cargo | id_cargo }`.
 
-### 10.2 Validaciones
+### 10.2 Validaciones del registro
 
 | Regla | Respuesta |
 |---|---|
@@ -631,12 +631,41 @@ En el panel, la columna **Acciones** incluye **Eliminar**, que pide confirmació
 | Cargo resoluble por id o nombre | `400` |
 | Correo o cédula únicos | `409` |
 
-### 10.3 Pasos
+### 10.3 Pasos del registro
 
 1. Resolver el cargo: por `id_cargo`; si no, por nombre (`ilike`); si no existe, se crea.
 2. Cifrar la contraseña con `bcrypt` (10 rondas).
 3. Insertar el empleado con correo en minúsculas.
 4. Responder `201` sin devolver `password_hash`.
+
+### 10.4 Gestión de empleados
+
+`empleado.html` lista todas las cuentas (tabla en escritorio, tarjetas en móvil) con **Editar**, **Cambiar contraseña**, **Activar / Desactivar** y **Eliminar**.
+
+| Acción | Endpoint | Reglas |
+|---|---|---|
+| Listar | `GET /api/empleados` | Sesión. Devuelve `cargo` resuelto y `activo` si la columna existe; nunca `password_hash` |
+| Editar datos | `PATCH /api/empleados/:id` | Nombres y apellidos de 1 a 100 caracteres, cédula de 6 a 10 dígitos, correo válido; `409` si correo o cédula ya existen; `404` si no existe |
+| Cambiar contraseña | `PATCH /api/empleados/:id/clave` | `{clave}` de mínimo 8 caracteres; se vuelve a cifrar con bcrypt; nunca se devuelve |
+| Activar / desactivar | `PATCH /api/empleados/:id/estado` | `{activo: true|false}`; no permite desactivar la propia cuenta (`400`) ni dejar sin administradores activos (`409`) |
+| Eliminar | `DELETE /api/empleados/:id` | Solo si no tiene movimientos ni pedidos; no permite eliminarse a sí mismo; conserva al menos un administrador activo; `409` si hay historial |
+
+**Alternativa al borrado:** un empleado con historial (movimientos o pedidos) no se elimina; se **desactiva**. El registro y su trazabilidad se conservan.
+
+### 10.5 Inicio de sesión de cuentas desactivadas
+
+1. Se valida correo y contraseña como siempre.
+2. Si la contraseña es correcta pero `empleado.activo = false`, se responde `403` con «El usuario está desactivado» y no se crea sesión.
+3. Al reactivarlo, puede iniciar sesión de nuevo con la misma contraseña.
+4. Una contraseña incorrecta sigue respondiendo `401` genérico, sin revelar el estado de la cuenta.
+
+### 10.6 Migración opcional: `empleado.activo`
+
+La desactivación necesita la columna `activo`. Si no existe, el servidor la detecta y responde `409` con el SQL pendiente; el resto de la gestión (listar, editar, cambiar contraseña) sigue funcionando y la página oculta los botones de estado.
+
+```sql
+ALTER TABLE empleado ADD COLUMN IF NOT EXISTS activo BOOLEAN NOT NULL DEFAULT TRUE;
+```
 
 ---
 
@@ -673,21 +702,26 @@ En el panel, la columna **Acciones** incluye **Eliminar**, que pide confirmació
 | GET | `/api/exportar/inventario.csv` | Sí | — | `200` CSV descargable |
 | GET | `/api/exportar/pedidos.csv` | Sí | — (query `desde`, `hasta`) | `200` CSV; `400` con fechas inválidas |
 | GET | `/api/exportar/movimientos.csv` | Sí | — (query `desde`, `hasta`) | `200` CSV; `400` con fechas inválidas |
+| GET | `/api/empleados` | Sí | — | `200 []` con `cargo` y `activo` |
 | POST | `/api/empleados` | Sí | `{nombres, apellidos, cedula, fecha_nacimiento, correo, clave, cargo}` | `201` |
+| PATCH | `/api/empleados/:id` | Sí | `{nombres?, apellidos?, cedula?, fecha_nacimiento?, correo?, cargo?}` | `200`; `404`; `409` si correo o cédula existen |
+| PATCH | `/api/empleados/:id/clave` | Sí | `{clave}` | `200`; `400` si es corta; `404` |
+| PATCH | `/api/empleados/:id/estado` | Sí | `{activo}` | `200`; `400` propia cuenta; `409` último administrador o columna ausente |
+| DELETE | `/api/empleados/:id` | Sí | — | `200`; `400` propia cuenta; `409` con historial o último administrador |
 
 ---
 
 ## 12. Datos actuales y deuda técnica
 
-### 12.1 Estado observado (2026-12-11)
+### 12.1 Estado observado (2026-12-14)
 
 | Dato | Valor |
 |---|---|
-| Productos | 3, todos con `precio: 7200` y `stock: 0` |
-| Lotes | 0 |
-| Movimientos | 0 |
+| Productos | 3, todos con `precio: 7200` |
+| Lotes | 1 (`L-20261212-479`, Hamburguesa Brioche, 10 und) |
+| Movimientos | 1 (entrada de producción del lote) |
 | Pedidos, facturas y clientes | 0 |
-| Usuario | `admin@controlpan.com` (semilla) |
+| Empleados | 1 (`admin@controlpan.com`, semilla) |
 
 El inventario se reinició y el catálogo se volvió a cargar con `Hamburguesa Artesanal` (23), `Hamburguesa Brioche` (24) y `Hamburguesa Ajonjolí Negro` (25).
 
@@ -703,11 +737,12 @@ El desfase anterior (`stock: 47` vs. lotes `0`) se cerró al vaciar lotes y movi
 
 | Tema | Detalle |
 |---|---|
-| Pruebas automatizadas | No hay Jest + Supertest (la suite E2E cubre 98 casos) |
+| Pruebas automatizadas | No hay Jest + Supertest (la suite E2E cubre 113 casos) |
 | Bloqueo de login | En memoria del proceso: se reinicia con el servidor |
 | Endpoint legado | `PATCH /api/productos/:id/stock` no genera movimiento |
 | Reportes | Se agregan en memoria sobre todos los pedidos del período; sin paginación |
 | CSRF | No hay token anti-CSRF (cookie `sameSite=lax`) |
+| Activación de empleados | Requiere ejecutar el `ALTER TABLE empleado ADD COLUMN activo …` en Supabase; sin la columna, el cambio de estado responde `409` |
 
 ---
 
@@ -716,7 +751,7 @@ El desfase anterior (`stock: 47` vs. lotes `0`) se cerró al vaciar lotes y movi
 Pruebas automatizadas de extremo a extremo (servidor arriba):
 
 ```bash
-npm test        # 98 pruebas: sesión, catálogo, lotes (alta/edición/anulación/borrado), movimientos, clientes, pedidos, reportes y empleados
+npm test        # 113 pruebas: sesión, catálogo, lotes (alta/edición/anulación/borrado), movimientos, clientes, pedidos, reportes, CSV y empleados (gestión incluida)
 ```
 
 La suite crea datos temporales `E2E-<timestamp>`, limpia la base al terminar y compara los conteos iniciales con los finales. También admite `BASE_URL`, `E2E_CORREO` y `E2E_CLAVE` como variables de entorno.
@@ -728,7 +763,7 @@ npm start
 npm run capturas    # genera docs/img/procedimientos/*.png
 ```
 
-El script inicia sesión, recorre las páginas en escritorio (1440×900) y móvil (390×844) y guarda **24 imágenes** descritas en `docs/CAPTURAS.md`: 18 de la aplicación, 4 del repositorio en GitHub y 2 de la configuración de Git. Solo crea un cliente temporal `CAP-DEMO` que elimina al terminar; no registra lotes, pedidos ni movimientos.
+El script inicia sesión, recorre las páginas en escritorio (1440×900) y móvil (390×844) y guarda **25 imágenes** descritas en `docs/CAPTURAS.md`: 19 de la aplicación, 4 del repositorio en GitHub y 2 de la configuración de Git. Solo crea un cliente temporal `CAP-DEMO` y un empleado `cap-demo@controlpan.com` que elimina al terminar; no registra lotes, pedidos ni movimientos.
 
 Verificación manual, con el servidor detenido, desde la raíz del proyecto:
 
@@ -912,6 +947,10 @@ Reporte completo con las descargas CSV de inventario, pedidos y movimientos.
 ![Empleados](img/procedimientos/15-empleados.png)
 
 Alta de empleado con contraseña cifrada.
+
+![Gestión de empleados](img/procedimientos/15b-empleados-gestion.png)
+
+Empleados registrados con acciones de edición, cambio de contraseña, activación y borrado protegido.
 
 ### A.9 Vista móvil
 

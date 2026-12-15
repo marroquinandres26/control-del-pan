@@ -1052,6 +1052,150 @@ async function ejecutarPruebas() {
     });
     assert(res.status === 409, "estado " + res.status);
   });
+
+  // ---------- Gestión de empleados ----------
+  const correoEditado = MARCA.toLowerCase() + "-edit@test.local";
+  const claveEditada = "ClaveNueva123";
+  let soportaActivo = false;
+
+  await prueba("GET /api/empleados sin sesión responde 401", async () => {
+    const res = await api("/api/empleados", { cookie: null });
+    assert(res.status === 401, "estado " + res.status);
+  });
+
+  await prueba("GET /api/empleados lista al empleado con su cargo y sin hash", async () => {
+    const res = await api("/api/empleados");
+    assert(res.status === 200, "estado " + res.status);
+    assert(Array.isArray(res.data), "no es una lista");
+    const emp = (res.data || []).filter(function (e) { return e.id_empleado === empleadoId; })[0];
+    assert(emp, "el empleado de prueba no aparece");
+    assert(emp.cargo === "Administrador", "cargo " + emp.cargo);
+    assert(emp.password_hash === undefined, "expone password_hash");
+    soportaActivo = Object.prototype.hasOwnProperty.call(emp, "activo");
+  });
+
+  await prueba("PATCH /api/empleados/:id sin sesión responde 401", async () => {
+    const res = await api("/api/empleados/" + empleadoId, { method: "PATCH", body: { nombres: "X" }, cookie: null });
+    assert(res.status === 401, "estado " + res.status);
+  });
+
+  await prueba("PATCH /api/empleados/:id inexistente responde 404", async () => {
+    const res = await api("/api/empleados/999999999", { method: "PATCH", body: { nombres: "X" } });
+    assert(res.status === 404, "estado " + res.status);
+  });
+
+  await prueba("PATCH /api/empleados/:id rechaza cédula inválida", async () => {
+    const res = await api("/api/empleados/" + empleadoId, { method: "PATCH", body: { cedula: "abc" } });
+    assert(res.status === 400, "estado " + res.status);
+  });
+
+  await prueba("PATCH /api/empleados/:id actualiza nombres y correo", async () => {
+    const res = await api("/api/empleados/" + empleadoId, {
+      method: "PATCH",
+      body: { nombres: "Empleado Editado", correo: correoEditado }
+    });
+    assert(res.status === 200, "estado " + res.status);
+    assert(res.data.nombres === "Empleado Editado", "nombres " + res.data.nombres);
+    assert(res.data.correo === correoEditado, "correo " + res.data.correo);
+
+    const lista = await api("/api/empleados");
+    const emp = (lista.data || []).filter(function (e) { return e.id_empleado === empleadoId; })[0];
+    assert(emp && emp.nombres === "Empleado Editado", "la lista no refleja el cambio");
+  });
+
+  await prueba("PATCH /api/empleados/:id rechaza un correo duplicado", async () => {
+    const res = await api("/api/empleados/" + empleadoId, { method: "PATCH", body: { correo: CORREO } });
+    assert(res.status === 409, "estado " + res.status);
+  });
+
+  await prueba("PATCH /api/empleados/:id/clave exige mínimo 8 caracteres", async () => {
+    const res = await api("/api/empleados/" + empleadoId + "/clave", { method: "PATCH", body: { clave: "corta" } });
+    assert(res.status === 400, "estado " + res.status);
+  });
+
+  await prueba("PATCH /api/empleados/:id/clave permite iniciar sesión con la nueva", async () => {
+    const cambio = await api("/api/empleados/" + empleadoId + "/clave", {
+      method: "PATCH",
+      body: { clave: claveEditada }
+    });
+    assert(cambio.status === 200, "cambio: estado " + cambio.status);
+
+    const loginNuevo = await api("/api/login", {
+      method: "POST",
+      body: { correo: correoEditado, clave: claveEditada },
+      cookie: null
+    });
+    assert(loginNuevo.status === 200, "login con la nueva: estado " + loginNuevo.status);
+
+    const loginViejo = await api("/api/login", {
+      method: "POST",
+      body: { correo: correoEditado, clave: "Prueba1234" },
+      cookie: null
+    });
+    assert(loginViejo.status === 401, "login con la vieja: estado " + loginViejo.status);
+  });
+
+  await prueba("PATCH /api/empleados/:id/estado sin sesión responde 401", async () => {
+    const res = await api("/api/empleados/" + empleadoId + "/estado", { method: "PATCH", body: { activo: false }, cookie: null });
+    assert(res.status === 401, "estado " + res.status);
+  });
+
+  await prueba("PATCH /api/empleados/:id/estado rechaza valores que no son booleanos", async () => {
+    const res = await api("/api/empleados/" + empleadoId + "/estado", { method: "PATCH", body: { activo: "no" } });
+    assert(res.status === 400, "estado " + res.status);
+  });
+
+  await prueba("PATCH /api/empleados/:id/estado no permite desactivar la propia cuenta", async () => {
+    const yo = await api("/api/me");
+    const id = yo.data.usuario.id_empleado;
+    const res = await api("/api/empleados/" + id + "/estado", { method: "PATCH", body: { activo: false } });
+    assert(res.status === 400, "estado " + res.status);
+  });
+
+  if (soportaActivo) {
+    await prueba("Desactivar un empleado le impide iniciar sesión y reactivarlo lo habilita", async () => {
+      const baja = await api("/api/empleados/" + empleadoId + "/estado", { method: "PATCH", body: { activo: false } });
+      assert(baja.status === 200, "baja: estado " + baja.status);
+      assert(baja.data.activo === false, "activo " + baja.data.activo);
+
+      const rechazo = await api("/api/login", {
+        method: "POST",
+        body: { correo: correoEditado, clave: claveEditada },
+        cookie: null
+      });
+      assert(rechazo.status === 403, "login desactivado: estado " + rechazo.status);
+
+      const alta = await api("/api/empleados/" + empleadoId + "/estado", { method: "PATCH", body: { activo: true } });
+      assert(alta.status === 200, "alta: estado " + alta.status);
+
+      const acceso = await api("/api/login", {
+        method: "POST",
+        body: { correo: correoEditado, clave: claveEditada },
+        cookie: null
+      });
+      assert(acceso.status === 200, "login reactivado: estado " + acceso.status);
+    });
+  } else {
+    await prueba("Sin la columna empleado.activo, el cambio de estado explica el SQL pendiente", async () => {
+      const res = await api("/api/empleados/" + empleadoId + "/estado", { method: "PATCH", body: { activo: false } });
+      assert(res.status === 409, "estado " + res.status);
+      assert(/empleado\.activo/.test(res.data.mensaje || ""), "mensaje " + res.data.mensaje);
+    });
+  }
+
+  await prueba("DELETE /api/empleados/:id sin sesión responde 401", async () => {
+    const res = await api("/api/empleados/" + empleadoId, { method: "DELETE", cookie: null });
+    assert(res.status === 401, "estado " + res.status);
+  });
+
+  await prueba("DELETE /api/empleados/:id elimina un empleado sin historial", async () => {
+    const res = await api("/api/empleados/" + empleadoId, { method: "DELETE" });
+    assert(res.status === 200, "estado " + res.status);
+
+    const lista = await api("/api/empleados");
+    assert(!(lista.data || []).some(function (e) { return e.id_empleado === empleadoId; }), "el empleado sigue en la lista");
+    creados.empleados = creados.empleados.filter(function (id) { return id !== empleadoId; });
+  });
 }
 
 async function limpiar() {

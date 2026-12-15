@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Registrar empleado · Control del Pan</title>
+<title>Empleados · Control del Pan</title>
 <link rel="stylesheet" href="css/styles.css">
 </head>
 <body>
@@ -28,6 +28,44 @@
  <div class="field" data-rules="req,min8" data-msg-req="Escriba una contraseña." data-msg-min8="La contraseña tiene mínimo 8 caracteres."><label for="clave">Contraseña *</label><input id="clave" type="password" autocomplete="new-password" aria-describedby="hc2"><p class="hint" id="hc2">Mínimo 8 caracteres. Se guarda cifrada.</p><p class="msg" role="alert"></p></div>
  <div class="actions full"><a class="btn sec" href="inventario.html">Cancelar</a><button class="btn pri" type="submit">Guardar empleado</button></div>
 </form>
+
+<section aria-labelledby="le" style="margin-top:2rem">
+ <h2 id="le">Empleados registrados</h2>
+ <p class="hint">Edite los datos, cambie la contraseña o controle el acceso. Un empleado con movimientos o pedidos no se puede eliminar: desactívelo.</p>
+ <div id="msg-empleado" class="alert" role="status" tabindex="-1" hidden><b class="ic" aria-hidden="true">✓</b><p></p></div>
+ <p id="aviso-activo" class="hint" role="status" hidden><strong>Activación de cuentas pendiente de migración.</strong> Falta la columna <code>empleado.activo</code>; ejecute en Supabase <code>ALTER TABLE empleado ADD COLUMN IF NOT EXISTS activo BOOLEAN NOT NULL DEFAULT TRUE;</code> para habilitar los botones Activar / Desactivar.</p>
+ <table>
+  <caption class="sr" style="position:absolute;left:-999px">Empleados registrados</caption>
+  <thead><tr><th scope="col">Empleado</th><th scope="col">Cargo</th><th scope="col">Cédula</th><th scope="col">Correo</th><th scope="col">Estado</th><th scope="col">Acciones</th></tr></thead>
+  <tbody id="cuerpo-empleados"></tbody>
+ </table>
+ <ul class="lots" id="lista-empleados"></ul>
+ <div id="vacio-empleados" class="alert" role="status" hidden><b class="ic" aria-hidden="true">!</b><p><strong>No hay empleados registrados.</strong> Registre el primero con el formulario de arriba.</p></div>
+</section>
+
+<dialog id="dlg-empleado" aria-labelledby="dlg-empleado-titulo">
+<form id="form-editar-empleado" class="form2" novalidate>
+ <h2 id="dlg-empleado-titulo">Editar empleado</h2>
+ <div class="field" data-campo="nombres"><label for="e-nom">Nombres *</label><input id="e-nom" maxlength="100" autocomplete="off"><p class="msg" role="alert"></p></div>
+ <div class="field" data-campo="apellidos"><label for="e-ape">Apellidos *</label><input id="e-ape" maxlength="100" autocomplete="off"><p class="msg" role="alert"></p></div>
+ <div class="field" data-campo="cedula"><label for="e-ced">Cédula *</label><input id="e-ced" inputmode="numeric" maxlength="10"><p class="msg" role="alert"></p></div>
+ <div class="field" data-campo="fn"><label for="e-fn">Fecha de nacimiento *</label><input id="e-fn" type="date"><p class="msg" role="alert"></p></div>
+ <div class="field" data-campo="correo"><label for="e-cor">Correo *</label><input id="e-cor" type="email" maxlength="150"><p class="msg" role="alert"></p></div>
+ <div class="field" data-campo="cargo"><label for="e-car">Cargo *</label><select id="e-car"></select><p class="msg" role="alert"></p></div>
+ <div id="msg-editar-empleado" class="alert full" role="alert" hidden><b class="ic" aria-hidden="true">!</b><p></p></div>
+ <div class="actions full"><button class="btn pri" type="submit">Guardar cambios</button><button class="btn sec" type="button" id="e-cancelar-empleado">Cancelar</button></div>
+</form>
+</dialog>
+
+<dialog id="dlg-clave" aria-labelledby="dlg-clave-titulo">
+<form id="form-clave" class="form2" novalidate>
+ <h2 id="dlg-clave-titulo">Cambiar contraseña</h2>
+ <p class="hint full" id="clave-para"></p>
+ <div class="field full" data-campo="clave"><label for="e-clave">Nueva contraseña *</label><input id="e-clave" type="password" autocomplete="new-password" aria-describedby="h-clave"><p class="hint" id="h-clave">Mínimo 8 caracteres. Se guarda cifrada.</p><p class="msg" role="alert"></p></div>
+ <div id="msg-clave" class="alert full" role="alert" hidden><b class="ic" aria-hidden="true">!</b><p></p></div>
+ <div class="actions full"><button class="btn pri" type="submit">Guardar contraseña</button><button class="btn sec" type="button" id="e-cancelar-clave">Cancelar</button></div>
+</form>
+</dialog>
 </main>
 <script src="js/app.js"></script>
 <script>
@@ -96,6 +134,7 @@
       .then(function(){
         if(ok){ ok.hidden = false; ok.focus(); }
         form.reset();
+        document.dispatchEvent(new CustomEvent('empleado-creado'));
       })
       .catch(function(err){
         if(sum){
@@ -105,6 +144,303 @@
         }
       })
       .finally(function(){ if(btn) btn.disabled = false; });
+  });
+})();
+</script>
+<script>
+(function(){
+  var cuerpo = document.getElementById('cuerpo-empleados');
+  var lista = document.getElementById('lista-empleados');
+  var vacio = document.getElementById('vacio-empleados');
+  var avisoActivo = document.getElementById('aviso-activo');
+  var msg = document.getElementById('msg-empleado');
+
+  var dlg = document.getElementById('dlg-empleado');
+  var formEditar = document.getElementById('form-editar-empleado');
+  var eNom = document.getElementById('e-nom');
+  var eApe = document.getElementById('e-ape');
+  var eCed = document.getElementById('e-ced');
+  var eFn = document.getElementById('e-fn');
+  var eCor = document.getElementById('e-cor');
+  var eCar = document.getElementById('e-car');
+  var msgEditar = document.getElementById('msg-editar-empleado');
+
+  var dlgClave = document.getElementById('dlg-clave');
+  var formClave = document.getElementById('form-clave');
+  var eClave = document.getElementById('e-clave');
+  var clavePara = document.getElementById('clave-para');
+  var msgClave = document.getElementById('msg-clave');
+
+  var empleados = [];
+  var editando = null;
+  var cambiandoClave = null;
+  var yoId = null;
+  var cargosBase = ['Administrador', 'Almacenista', 'Vendedor'];
+
+  function setErr(f, on, texto){
+    if(!f) return;
+    f.classList.toggle('err', on);
+    var i = f.querySelector('input,select,textarea');
+    if(i){ i.setAttribute('aria-invalid', on); }
+    var m = f.querySelector('.msg');
+    if(m && texto) m.textContent = texto;
+  }
+
+  function mensaje(texto, error){
+    if(!msg) return;
+    msg.hidden = false;
+    msg.querySelector('p').textContent = texto;
+    var ic = msg.querySelector('.ic');
+    if(ic) ic.textContent = error ? '!' : '✓';
+    msg.focus();
+  }
+
+  function fechaCorta(v){ return String(v || '').slice(0, 10) || '—'; }
+
+  function boton(texto, clase, fn, deshabilitado, titulo){
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn ' + clase;
+    b.textContent = texto;
+    if(deshabilitado) b.disabled = true;
+    if(titulo) b.title = titulo;
+    b.addEventListener('click', fn);
+    return b;
+  }
+
+  function acciones(e, soportaActivo){
+    var caja = document.createElement('div');
+    caja.className = 'acciones-empleado';
+    caja.appendChild(boton('Editar', 'sec', function(){ abrirEditar(e); }));
+    caja.appendChild(boton('Contraseña', 'sec', function(){ abrirClave(e); }));
+    if(soportaActivo){
+      if(e.activo === false){
+        caja.appendChild(boton('Activar', 'sec', function(){ cambiarEstado(e, true); }));
+      } else {
+        var propio = e.id_empleado === yoId;
+        caja.appendChild(boton('Desactivar', 'danger', function(){ cambiarEstado(e, false); },
+          propio, propio ? 'No puede desactivar su propia cuenta.' : null));
+      }
+    }
+    caja.appendChild(boton('Eliminar', 'danger', function(){ eliminar(e); }));
+    return caja;
+  }
+
+  function pintar(){
+    cuerpo.innerHTML = '';
+    lista.innerHTML = '';
+    vacio.hidden = empleados.length > 0;
+
+    var soportaActivo = empleados.some(function(e){
+      return Object.prototype.hasOwnProperty.call(e, 'activo');
+    });
+    avisoActivo.hidden = soportaActivo || empleados.length === 0;
+
+    empleados.forEach(function(e){
+      var nombre = ((e.nombres || '') + ' ' + (e.apellidos || '')).trim() || '(sin nombre)';
+      var activo = e.activo !== false;
+
+      var tr = document.createElement('tr');
+      [nombre, e.cargo || '—', e.cedula || '—', e.correo || '—'].forEach(function(txt){
+        var td = document.createElement('td');
+        td.textContent = txt;
+        tr.appendChild(td);
+      });
+      var tdEstado = document.createElement('td');
+      var badge = document.createElement('span');
+      badge.className = 'badge ' + (activo ? 'ok' : 'bad');
+      badge.textContent = activo ? 'Activo' : 'Inactivo';
+      tdEstado.appendChild(badge);
+      tr.appendChild(tdEstado);
+      var tdAcciones = document.createElement('td');
+      tdAcciones.appendChild(acciones(e, soportaActivo));
+      tr.appendChild(tdAcciones);
+      cuerpo.appendChild(tr);
+
+      var li = document.createElement('li');
+      var r = document.createElement('div');
+      r.className = 'r';
+      var strong = document.createElement('strong');
+      strong.textContent = nombre;
+      var badge2 = document.createElement('span');
+      badge2.className = 'badge ' + (activo ? 'ok' : 'bad');
+      badge2.textContent = activo ? 'Activo' : 'Inactivo';
+      r.appendChild(strong);
+      r.appendChild(badge2);
+      li.appendChild(r);
+
+      var datos = document.createElement('p');
+      datos.className = 'hint';
+      datos.textContent = (e.cargo || '—') + ' · ' + (e.cedula || '—') + ' · Nació: ' + fechaCorta(e.fecha_nacimiento);
+      li.appendChild(datos);
+
+      var correo = document.createElement('p');
+      correo.className = 'hint';
+      correo.textContent = e.correo || '—';
+      li.appendChild(correo);
+
+      li.appendChild(acciones(e, soportaActivo));
+      lista.appendChild(li);
+    });
+  }
+
+  function cargarEmpleados(){
+    return window.api('/empleados').then(function(data){
+      empleados = data || [];
+      pintar();
+    }).catch(function(err){
+      mensaje('No se pudieron cargar los empleados: ' + (err.message || err), true);
+    });
+  }
+
+  function llenarCargos(actual){
+    var nombres = cargosBase.slice();
+    if(actual && nombres.indexOf(actual) < 0) nombres.push(actual);
+    empleados.forEach(function(e){
+      if(e.cargo && nombres.indexOf(e.cargo) < 0) nombres.push(e.cargo);
+    });
+    eCar.innerHTML = '';
+    nombres.forEach(function(n){
+      var o = document.createElement('option');
+      o.value = n;
+      o.textContent = n;
+      if(n === actual) o.selected = true;
+      eCar.appendChild(o);
+    });
+  }
+
+  function abrirEditar(e){
+    editando = e;
+    eNom.value = e.nombres || '';
+    eApe.value = e.apellidos || '';
+    eCed.value = e.cedula || '';
+    eFn.value = String(e.fecha_nacimiento || '').slice(0, 10);
+    eCor.value = e.correo || '';
+    llenarCargos(e.cargo);
+    msgEditar.hidden = true;
+    formEditar.querySelectorAll('.field').forEach(function(f){ setErr(f, false); });
+    dlg.showModal();
+    eNom.focus();
+  }
+
+  function abrirClave(e){
+    cambiandoClave = e;
+    eClave.value = '';
+    clavePara.textContent = 'Empleado: ' + (((e.nombres || '') + ' ' + (e.apellidos || '')).trim()) + '.';
+    msgClave.hidden = true;
+    setErr(eClave.closest('.field'), false);
+    dlgClave.showModal();
+    eClave.focus();
+  }
+
+  function cambiarEstado(e, activo){
+    var texto = activo
+      ? '¿Reactivar el acceso de ' + e.nombres + ' ' + e.apellidos + '?'
+      : '¿Desactivar el acceso de ' + e.nombres + ' ' + e.apellidos + '?\nNo podrá iniciar sesión hasta que lo reactive.';
+    if(!confirm(texto)) return;
+    window.api('/empleados/' + e.id_empleado + '/estado', { method: 'PATCH', body: { activo: activo } })
+      .then(function(res){
+        mensaje(res.mensaje || (activo ? 'Empleado activado.' : 'Empleado desactivado.'));
+        return cargarEmpleados();
+      })
+      .catch(function(err){
+        mensaje('No se pudo cambiar el estado: ' + (err.message || err), true);
+      });
+  }
+
+  function eliminar(e){
+    var texto = '¿Eliminar a ' + e.nombres + ' ' + e.apellidos + '?\n' +
+      'Solo es posible si no tiene movimientos ni pedidos registrados.';
+    if(!confirm(texto)) return;
+    window.api('/empleados/' + e.id_empleado, { method: 'DELETE' })
+      .then(function(){
+        mensaje('Empleado ' + e.nombres + ' ' + e.apellidos + ' eliminado.');
+        return cargarEmpleados();
+      })
+      .catch(function(err){
+        mensaje('No se pudo eliminar: ' + (err.message || err), true);
+      });
+  }
+
+  formEditar.addEventListener('submit', function(ev){
+    ev.preventDefault();
+    msgEditar.hidden = true;
+
+    var okAll = true;
+    function validar(campo, valor, prueba, texto){
+      var f = formEditar.querySelector('[data-campo="' + campo + '"]');
+      if(!prueba(valor)){ setErr(f, true, texto); okAll = false; }
+      else setErr(f, false);
+    }
+    validar('nombres', eNom.value.trim(), function(v){ return v !== '' && v.length <= 100; }, 'Escriba los nombres.');
+    validar('apellidos', eApe.value.trim(), function(v){ return v !== '' && v.length <= 100; }, 'Escriba los apellidos.');
+    validar('cedula', eCed.value.trim(), function(v){ return /^\d{6,10}$/.test(v); }, 'La cédula debe tener entre 6 y 10 dígitos.');
+    validar('fn', eFn.value, function(v){ return v !== ''; }, 'Indique la fecha de nacimiento.');
+    validar('correo', eCor.value.trim(), function(v){ return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v); }, 'Escriba un correo válido.');
+    validar('cargo', eCar.value, function(v){ return v !== ''; }, 'Seleccione el cargo.');
+    if(!okAll) return;
+
+    var body = {
+      nombres: eNom.value.trim(),
+      apellidos: eApe.value.trim(),
+      cedula: eCed.value.trim(),
+      fecha_nacimiento: eFn.value,
+      correo: eCor.value.trim(),
+      cargo: eCar.value
+    };
+    var btn = formEditar.querySelector('button[type="submit"]');
+    if(btn) btn.disabled = true;
+    window.api('/empleados/' + editando.id_empleado, { method: 'PATCH', body: body })
+      .then(function(){
+        dlg.close();
+        mensaje('Datos de ' + body.nombres + ' ' + body.apellidos + ' actualizados.');
+        return cargarEmpleados();
+      })
+      .catch(function(err){
+        msgEditar.querySelector('p').textContent = 'No se guardó: ' + (err.message || err);
+        msgEditar.hidden = false;
+      })
+      .finally(function(){ if(btn) btn.disabled = false; });
+  });
+
+  formClave.addEventListener('submit', function(ev){
+    ev.preventDefault();
+    msgClave.hidden = true;
+
+    var f = formClave.querySelector('[data-campo="clave"]');
+    if(eClave.value.length < 8){
+      setErr(f, true, 'La contraseña debe tener mínimo 8 caracteres.');
+      eClave.focus();
+      return;
+    }
+    setErr(f, false);
+
+    var btn = formClave.querySelector('button[type="submit"]');
+    if(btn) btn.disabled = true;
+    window.api('/empleados/' + cambiandoClave.id_empleado + '/clave', {
+      method: 'PATCH',
+      body: { clave: eClave.value }
+    })
+      .then(function(){
+        dlgClave.close();
+        mensaje('Contraseña actualizada para ' + cambiandoClave.nombres + ' ' + cambiandoClave.apellidos + '.');
+      })
+      .catch(function(err){
+        msgClave.querySelector('p').textContent = 'No se cambió la contraseña: ' + (err.message || err);
+        msgClave.hidden = false;
+      })
+      .finally(function(){ if(btn) btn.disabled = false; });
+  });
+
+  document.getElementById('e-cancelar-empleado').addEventListener('click', function(){ dlg.close(); });
+  document.getElementById('e-cancelar-clave').addEventListener('click', function(){ dlgClave.close(); });
+  document.addEventListener('empleado-creado', function(){ cargarEmpleados(); });
+
+  window.api('/me').then(function(res){
+    yoId = res && res.usuario ? res.usuario.id_empleado : null;
+    return cargarEmpleados();
+  }).catch(function(){
+    return cargarEmpleados();
   });
 })();
 </script>

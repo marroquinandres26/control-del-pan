@@ -1,7 +1,7 @@
 /**
  * Capturas de pantalla de los procedimientos — Control del Pan.
  *
- * Recorre la aplicación con una sesión real y guarda 18 imágenes en
+ * Recorre la aplicación con una sesión real y guarda 19 imágenes en
  * `docs/img/procedimientos/` (escritorio y móvil), 4 del repositorio en
  * GitHub y 2 de la configuración de Git en `docs/img/publicacion/`.
  *
@@ -17,8 +17,8 @@
  *   SOLO              filtra por prefijo de archivo, ej. SOLO=05
  *   REPO_URL          repositorio para las capturas 19–22 (por defecto el de GitHub)
  *
- * No crea pedidos ni lotes: solo un cliente temporal `Restaurante Demo`
- * que se elimina al terminar.
+ * No crea pedidos ni lotes: solo un cliente y un empleado temporales que se
+ * eliminan al terminar.
  */
 const fs = require("fs");
 const path = require("path");
@@ -135,6 +135,40 @@ async function clienteDemo(page) {
 }
 
 /**
+ * Empleado temporal para que la tabla de gestión tenga más de una fila.
+ * Si ya existe (de una captura anterior) se reutiliza.
+ */
+async function empleadoDemo(page) {
+  return page.evaluate(async function () {
+    const correo = "cap-demo@controlpan.com";
+    const lista = await fetch("/api/empleados").then(function (r) { return r.json(); });
+    const existente = (Array.isArray(lista) ? lista : []).filter(function (e) {
+      return String(e.correo || "").toLowerCase() === correo;
+    })[0];
+    if (existente) return { id: existente.id_empleado, creado: false };
+
+    const res = await fetch("/api/empleados", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        nombres: "Empleado",
+        apellidos: "Demo",
+        cedula: "1000000000",
+        fecha_nacimiento: "1992-05-10",
+        correo: correo,
+        clave: "Demo12345",
+        cargo: "Almacenista"
+      })
+    });
+    if (res.ok) {
+      const data = await res.json();
+      return { id: data.id_empleado || null, creado: true };
+    }
+    return null;
+  });
+}
+
+/**
  * Capturas del repositorio publicado en GitHub (páginas públicas).
  * Documentan la entrega: repositorio, historial de commits, documentación y
  * la carpeta de capturas.
@@ -237,6 +271,7 @@ async function main() {
   await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 });
 
   let demo = null;
+  let empleado = null;
 
   try {
     console.log("Sesión como " + CORREO + " en " + BASE);
@@ -342,6 +377,14 @@ async function main() {
     await abrir(page, "/empleado.html", "#nom");
     await captura(page, "15-empleados");
 
+    // 15b · Gestión de empleados (con un empleado temporal en la tabla)
+    empleado = await empleadoDemo(page);
+    await page.reload({ waitUntil: "load" });
+    await page.waitForSelector("#cuerpo-empleados tr", { timeout: 20000 }).catch(function () {});
+    await page.$eval("#le", function (el) { el.scrollIntoView({ block: "start" }); });
+    await esperar(500);
+    await captura(page, "15b-empleados-gestion");
+
     // ---------- Móvil ----------
     await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
     await abrir(page, "/inventario.html", "#kpis");
@@ -372,6 +415,16 @@ async function main() {
         console.log("  · cliente temporal eliminado");
       } catch (e) {
         console.warn("  ! no se pudo eliminar el cliente temporal: " + e.message);
+      }
+    }
+    if (empleado && empleado.id && empleado.creado) {
+      try {
+        await page.evaluate(async function (id) {
+          await fetch("/api/empleados/" + id, { method: "DELETE" });
+        }, empleado.id);
+        console.log("  · empleado temporal eliminado");
+      } catch (e) {
+        console.warn("  ! no se pudo eliminar el empleado temporal: " + e.message);
       }
     }
     await browser.close();

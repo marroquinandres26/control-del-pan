@@ -284,9 +284,10 @@ app.post("/api/login", async (req, res) => {
       });
     }
 
+    // select("*") tolera que la columna opcional `activo` aún no exista.
     const { data: emp, error } = await supabase
       .from("empleado")
-      .select("id_empleado, nombres, apellidos, correo, id_cargo, password_hash")
+      .select("*")
       .ilike("correo", correo.trim())
       .maybeSingle();
     if (error) throw error;
@@ -301,6 +302,11 @@ app.post("/api/login", async (req, res) => {
     if (!okPass) {
       registrarIntentoFallido(claveIntento);
       return res.status(401).json({ mensaje: "Correo o contraseña incorrectos." });
+    }
+
+    // Empleado desactivado: la contraseña es correcta, pero el acceso se niega.
+    if (emp.activo === false) {
+      return res.status(403).json({ mensaje: "El usuario está desactivado. Contacte al administrador." });
     }
 
     limpiarIntentos(claveIntento);
@@ -2497,6 +2503,115 @@ app.get("/api/exportar/movimientos.csv", requireAuth, async (req, res) => {
 
 /** ==================== EMPLEADOS ==================== */
 
+const SQL_COLUMNA_ACTIVO =
+  "ALTER TABLE empleado ADD COLUMN IF NOT EXISTS activo BOOLEAN NOT NULL DEFAULT TRUE;";
+
+/**
+ * La columna `empleado.activo` es opcional y se crea con un ALTER manual.
+ * Se detecta una sola vez y se recuerda. Si la consulta falla por red no se
+ * memoriza, para reintentarla en la siguiente petición.
+ */
+let soporteActivoEmpleado;
+async function soportaActivoEmpleado() {
+  if (soporteActivoEmpleado !== undefined) return soporteActivoEmpleado;
+  const { error } = await supabase.from("empleado").select("activo").limit(1);
+  if (!error) {
+    soporteActivoEmpleado = true;
+    return true;
+  }
+  if (/activo|column|does not exist/i.test(error.message || "")) {
+    soporteActivoEmpleado = false;
+    return false;
+  }
+  throw error;
+}
+
+/** Resuelve un cargo por id o por nombre; lo crea si el nombre no existe. */
+async function resolverCargoId(cargo, idCargo) {
+  let cargoId = idCargo != null ? Number(idCargo) : null;
+  if (!cargoId && cargo) {
+    const { data: found } = await supabase
+      .from("cargo")
+      .select("id_cargo")
+      .ilike("nombre", String(cargo).trim())
+      .maybeSingle();
+    if (found) {
+      cargoId = found.id_cargo;
+    } else {
+      const { data: nuevo, error: errCargo } = await supabase
+        .from("cargo")
+        .insert([{ nombre: String(cargo).trim() }])
+        .select("id_cargo")
+        .single();
+      if (errCargo) throw errCargo;
+      cargoId = nuevo.id_cargo;
+    }
+  }
+  return cargoId || null;
+}
+
+/** Lista empleados con el nombre del cargo (sin exponer el hash). */
+async function listarEmpleados() {
+  const conActivo = await soportaActivoEmpleado();
+  const campos = [
+    "id_empleado",
+    "nombres",
+    "apellidos",
+    "cedula",
+    "fecha_nacimiento",
+    "correo",
+    "id_cargo",
+    "creado_en"
+  ]
+    .concat(conActivo ? ["activo"] : [])
+    .join(", ");
+
+  const [empleados, cargos] = await Promise.all([
+    supabase.from("empleado").select(campos).order("nombres", { ascending: true }),
+    supabase.from("cargo").select("id_cargo, nombre")
+  ]);
+  if (empleados.error) throw empleados.error;
+
+  const nombreCargo = new Map(
+    (cargos.data || []).map(c => [c.id_cargo, c.nombre])
+  );
+  return (empleados.data || []).map(e =>
+    Object.assign({}, e, { cargo: nombreCargo.get(e.id_cargo) || null })
+  );
+}
+
+/** Devuelve el empleado con su cargo o null si no existe. */
+async function empleadoConCargo(id) {
+  const conActivo = await soportaActivoEmpleado();
+  const campos = "id_empleado, id_cargo" + (conActivo ? ", activo" : "");
+  const { data: emp, error } = await supabase
+    .from("empleado")
+    .select(campos)
+    .eq("id_empleado", id)
+    .maybeSingle();
+  if (error) throw error;
+  if (!emp) return null;
+
+  const { data: cargo } = await supabase
+    .from("cargo")
+    .select("nombre")
+    .eq("id_cargo", emp.id_cargo)
+    .maybeSingle();
+
+  return Object.assign({}, emp, { cargo: cargo ? cargo.nombre : null });
+}
+
+/** Cantidad de empleados activos con el mismo cargo. */
+async function activosDelCargo(idCargo) {
+  const { data, error } = await supabase
+    .from("empleado")
+    .select("id_empleado")
+    .eq("id_cargo", idCargo)
+    .or("activo.is.null,activo.eq.true");
+  if (error) throw error;
+  return (data || []).length;
+}
+
 /** Registrar empleado con contraseña (requiere sesión) */
 app.post("/api/empleados", requireAuth, async (req, res) => {
   try {
@@ -2509,25 +2624,7 @@ app.post("/api/empleados", requireAuth, async (req, res) => {
     }
 
     // Resolver cargo por id o por nombre (crear si no existe)
-    let cargoId = id_cargo != null ? Number(id_cargo) : null;
-    if (!cargoId && cargo) {
-      const { data: found } = await supabase
-        .from("cargo")
-        .select("id_cargo")
-        .ilike("nombre", String(cargo).trim())
-        .maybeSingle();
-      if (found) {
-        cargoId = found.id_cargo;
-      } else {
-        const { data: nuevo, error: errCargo } = await supabase
-          .from("cargo")
-          .insert([{ nombre: String(cargo).trim() }])
-          .select("id_cargo")
-          .single();
-        if (errCargo) throw errCargo;
-        cargoId = nuevo.id_cargo;
-      }
-    }
+    const cargoId = await resolverCargoId(cargo, id_cargo);
     if (!cargoId) {
       return res.status(400).json({ mensaje: "Seleccione un cargo válido." });
     }
@@ -2554,6 +2651,236 @@ app.post("/api/empleados", requireAuth, async (req, res) => {
       throw error;
     }
     res.status(201).json(data);
+  } catch (err) {
+    res.status(500).json({ mensaje: err.message });
+  }
+});
+
+/** Listar empleados (requiere sesión) */
+app.get("/api/empleados", requireAuth, async (req, res) => {
+  try {
+    res.json(await listarEmpleados());
+  } catch (err) {
+    res.status(500).json({ mensaje: err.message });
+  }
+});
+
+/** Editar los datos de un empleado (sin tocar la contraseña ni el estado) */
+app.patch("/api/empleados/:id", requireAuth, async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ mensaje: "Identificador de empleado no válido." });
+    }
+
+    const { nombres, apellidos, cedula, fecha_nacimiento, correo, cargo, id_cargo } = req.body || {};
+    const cambios = {};
+
+    if (nombres !== undefined) {
+      const valor = String(nombres).trim();
+      if (!valor || valor.length > 100) {
+        return res.status(400).json({ mensaje: "Los nombres deben tener entre 1 y 100 caracteres." });
+      }
+      cambios.nombres = valor;
+    }
+    if (apellidos !== undefined) {
+      const valor = String(apellidos).trim();
+      if (!valor || valor.length > 100) {
+        return res.status(400).json({ mensaje: "Los apellidos deben tener entre 1 y 100 caracteres." });
+      }
+      cambios.apellidos = valor;
+    }
+    if (cedula !== undefined) {
+      const valor = String(cedula).trim();
+      if (!/^\d{6,10}$/.test(valor)) {
+        return res.status(400).json({ mensaje: "La cédula debe tener entre 6 y 10 dígitos." });
+      }
+      cambios.cedula = valor;
+    }
+    if (fecha_nacimiento !== undefined) {
+      const valor = String(fecha_nacimiento).trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(valor) || Number.isNaN(Date.parse(valor + "T00:00:00"))) {
+        return res.status(400).json({ mensaje: "La fecha de nacimiento no es válida." });
+      }
+      cambios.fecha_nacimiento = valor;
+    }
+    if (correo !== undefined) {
+      const valor = String(correo).trim().toLowerCase();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(valor)) {
+        return res.status(400).json({ mensaje: "Escriba un correo válido." });
+      }
+      cambios.correo = valor;
+    }
+    if (cargo !== undefined || id_cargo !== undefined) {
+      const cargoId = await resolverCargoId(cargo, id_cargo);
+      if (!cargoId) {
+        return res.status(400).json({ mensaje: "Seleccione un cargo válido." });
+      }
+      cambios.id_cargo = cargoId;
+    }
+
+    if (!Object.keys(cambios).length) {
+      return res.status(400).json({ mensaje: "No hay cambios para guardar." });
+    }
+
+    const { data, error } = await supabase
+      .from("empleado")
+      .update(cambios)
+      .eq("id_empleado", id)
+      .select("id_empleado, nombres, apellidos, cedula, fecha_nacimiento, correo, id_cargo, creado_en")
+      .maybeSingle();
+    if (error) {
+      if (/duplicate|unique/i.test(error.message)) {
+        return res.status(409).json({ mensaje: "Ya existe un empleado con ese correo o cédula." });
+      }
+      throw error;
+    }
+    if (!data) {
+      return res.status(404).json({ mensaje: "Empleado no encontrado." });
+    }
+    res.json(data);
+  } catch (err) {
+    res.status(500).json({ mensaje: err.message });
+  }
+});
+
+/** Cambiar la contraseña de un empleado (requiere sesión) */
+app.patch("/api/empleados/:id/clave", requireAuth, async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ mensaje: "Identificador de empleado no válido." });
+    }
+    const { clave } = req.body || {};
+    if (!clave || String(clave).length < 8) {
+      return res.status(400).json({ mensaje: "La contraseña debe tener mínimo 8 caracteres." });
+    }
+
+    const password_hash = await bcrypt.hash(String(clave), 10);
+    const { data, error } = await supabase
+      .from("empleado")
+      .update({ password_hash })
+      .eq("id_empleado", id)
+      .select("id_empleado")
+      .maybeSingle();
+    if (error) throw error;
+    if (!data) {
+      return res.status(404).json({ mensaje: "Empleado no encontrado." });
+    }
+    res.json({ mensaje: "Contraseña actualizada.", id_empleado: data.id_empleado });
+  } catch (err) {
+    res.status(500).json({ mensaje: err.message });
+  }
+});
+
+/** Activar o desactivar un empleado */
+app.patch("/api/empleados/:id/estado", requireAuth, async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ mensaje: "Identificador de empleado no válido." });
+    }
+    const { activo } = req.body || {};
+    if (typeof activo !== "boolean") {
+      return res.status(400).json({ mensaje: "Indique el estado con activo: true o false." });
+    }
+    if (!activo && id === req.session.user.id_empleado) {
+      return res.status(400).json({ mensaje: "No puede desactivar su propia cuenta." });
+    }
+    if (!(await soportaActivoEmpleado())) {
+      return res.status(409).json({
+        mensaje: "Falta la columna empleado.activo. Ejecute en Supabase: " + SQL_COLUMNA_ACTIVO
+      });
+    }
+
+    const emp = await empleadoConCargo(id);
+    if (!emp) {
+      return res.status(404).json({ mensaje: "Empleado no encontrado." });
+    }
+    if (!activo && /administrador/i.test(emp.cargo || "")) {
+      const restantes = await activosDelCargo(emp.id_cargo);
+      if (restantes <= 1) {
+        return res.status(409).json({ mensaje: "Debe quedar al menos un administrador activo." });
+      }
+    }
+
+    const { data, error } = await supabase
+      .from("empleado")
+      .update({ activo })
+      .eq("id_empleado", id)
+      .select("id_empleado, activo")
+      .maybeSingle();
+    if (error) throw error;
+    if (!data) {
+      return res.status(404).json({ mensaje: "Empleado no encontrado." });
+    }
+    res.json({
+      mensaje: activo ? "Empleado activado." : "Empleado desactivado.",
+      id_empleado: data.id_empleado,
+      activo: data.activo
+    });
+  } catch (err) {
+    res.status(500).json({ mensaje: err.message });
+  }
+});
+
+/** Eliminar un empleado que no tenga historial */
+app.delete("/api/empleados/:id", requireAuth, async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ mensaje: "Identificador de empleado no válido." });
+    }
+    if (id === req.session.user.id_empleado) {
+      return res.status(400).json({ mensaje: "No puede eliminar su propia cuenta." });
+    }
+
+    const emp = await empleadoConCargo(id);
+    if (!emp) {
+      return res.status(404).json({ mensaje: "Empleado no encontrado." });
+    }
+
+    const [movimientos, pedidos] = await Promise.all([
+      supabase.from("movimiento").select("id_movimiento", { count: "exact", head: true }).eq("id_empleado", id),
+      supabase.from("pedido").select("id_pedido", { count: "exact", head: true }).eq("id_empleado", id)
+    ]);
+    if (movimientos.error) throw movimientos.error;
+    if (pedidos.error) throw pedidos.error;
+    if ((movimientos.count || 0) > 0 || (pedidos.count || 0) > 0) {
+      return res.status(409).json({
+        mensaje: "El empleado tiene movimientos o pedidos registrados; desactívelo en lugar de eliminarlo."
+      });
+    }
+
+    if (/administrador/i.test(emp.cargo || "")) {
+      const conActivo = await soportaActivoEmpleado();
+      let restantes;
+      if (conActivo) {
+        restantes = await activosDelCargo(emp.id_cargo);
+      } else {
+        const { data: admins, error } = await supabase
+          .from("empleado")
+          .select("id_empleado")
+          .eq("id_cargo", emp.id_cargo);
+        if (error) throw error;
+        restantes = (admins || []).length;
+      }
+      if (restantes <= 1 && emp.activo !== false) {
+        return res.status(409).json({ mensaje: "Debe quedar al menos un administrador activo." });
+      }
+    }
+
+    const { data, error } = await supabase
+      .from("empleado")
+      .delete()
+      .eq("id_empleado", id)
+      .select("id_empleado")
+      .maybeSingle();
+    if (error) throw error;
+    if (!data) {
+      return res.status(404).json({ mensaje: "Empleado no encontrado." });
+    }
+    res.json({ mensaje: "Empleado eliminado.", id_empleado: data.id_empleado });
   } catch (err) {
     res.status(500).json({ mensaje: err.message });
   }
