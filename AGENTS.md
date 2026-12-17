@@ -3,19 +3,20 @@
 ## Project Overview
 Express + Supabase inventory system for a burger bun distributor. Serves static frontend from `public/` and REST API under `/api/`.
 
-## Current State (2026-12-16)
-- Inventory: 2 lotes (`L-20261212-479`, Hamburguesa Brioche, 10 und, disponible 0 tras el pedido `#353`; `L-20261216-181`, Hamburguesa Artesanal, 10 und, disponible 10) and 3 movimientos (entradas de producción de ambos lotes y salida del pedido `#353`).
-- Catalog: 3 seed products at `precio: 7200` COP — Hamburguesa Artesanal (23, stock 10), Hamburguesa Brioche (24, stock 0), Hamburguesa Ajonjolí Negro (25, stock 0) — plus `Hamburguesa fucsia` (181, `precio: 7500`, stock 0) created from the panel for testing.
-- Orders/clients: 1 pedido `#353` in `pendiente` (cliente `David`, 10 × Hamburguesa Brioche, total 72000, factura creada) and 1 cliente `David`. These are demo/test records created from the UI; decide whether to keep or clean them before production.
-- Products can be created and edited from `inventario.html` (name, description, price) via the **Nuevo producto** modal dialog. Stock only changes through lotes and movements.
+## Current State (2026-12-17)
+- Fresh start for real operation: **0 productos, 0 lotes, 0 movimientos, 0 pedidos, 0 facturas/detalles, 0 clientes y 0 categorías** (the first product auto-creates categoría `General`).
+- Kept configuration: 1 active admin account (id 5, cargo `Administrador`) whose email was changed from the seed `admin@controlpan.com` to a personal address via the panel, and 2 cargos (`Administrador`, `Almacenista`). The admin still uses the seed password — change it before production.
+- Products are created from `inventario.html` via the **Nuevo producto** modal dialog (stock starts at 0); stock only enters through `lote.html` and movements.
 - Sales reports and CSV exports live in `reportes.html` (`GET /api/reportes`, `GET /api/exportar/*.csv`).
-- Employees: 1 active admin account (id 5, cargo `Administrador`); its email was changed from the seed `admin@controlpan.com` to a personal address via the panel, while the seed password still works (change before production). Cargos: `Administrador` and `Almacenista`. Run `npm test` with `E2E_CORREO`/`E2E_CLAVE` set (or restore the seed admin email) because the suite logs in with the seed email by default.
-- Orders advance `pendiente → alistamiento → salida → entregado` (or `cancelado` from any non-final state, restoring stock); `pedido.estado` CHECK (`pedido_estado_check`) includes the five states and is already applied in Supabase.
-- See `docs/PROCESOS.md` §15 for the end-to-end walkthrough starting from an empty database.
+- Employees are managed from `empleado.html` (edit, change password, activate/deactivate, delete); `empleado.activo` exists in Supabase.
+- Orders advance `pendiente → alistamiento → salida → entregado` (or `cancelado` from any non-final state, restoring stock); `pedido_estado_check` includes the five states and is applied in Supabase.
+- Run `npm test` with `E2E_CORREO`/`E2E_CLAVE` set (or restore the seed admin email) because the suite logs in with the seed email by default.
+- The previous demo state and the pre-reset documentation are preserved in Git tag `documentacion-2026-12-17` (commit `3749d49`) and in the delivery ZIP of 2026-12-17.
+- See `docs/PROCESOS.md` §15 for the end-to-end walkthrough starting from an empty database (matches the current state).
 
 ## Pending / Roadmap
 The full pending catalog is in `docs/PROCESOS.md` §12.3 and the phased roadmap in §12.4. Highlights:
-- **Before production (P0):** deploy with HTTPS, `NODE_ENV=production` and `trust proxy`; set a real `SESSION_SECRET`; change the current admin password (seed password still active); configure and test Supabase backups; decide whether to keep demo data. If the admin email differs from seed, pass `E2E_CORREO`/`E2E_CLAVE` to `npm test`.
+- **Before production (P0):** deploy with HTTPS, `NODE_ENV=production` and `trust proxy`; set a real `SESSION_SECRET`; change the current admin password (seed password still active); configure and test Supabase backups before loading real data. If the admin email differs from seed, pass `E2E_CORREO`/`E2E_CLAVE` to `npm test`.
 - **Security (P1):** role/permission checks by cargo (currently any authenticated employee can manage everything); persistent session store and login-attempt lockout (currently in-memory/MemoryStore); CSRF token; Helmet/CSP/HSTS; admin audit trail; password recovery flow.
 - **Data integrity (P2):** move multi-step order/lote/movement operations to transactional Supabase RPC functions (currently manual compensation); retire the legacy `PATCH /api/productos/:id/stock`; version SQL migrations in the repo.
 - **Product (P3):** invoice PDF/printable; report charts, period comparison and PDF export; notifications; pagination/server-side filters; category management; CSV of clients/employees.
@@ -214,4 +215,4 @@ curl -b cookies.txt -X PATCH http://localhost:3000/api/pedidos/1/estado \
 ```
 
 ## Changelog
-See `CHANGELOG.md` for versioned history (v0.1.0 → v0.1.26) and pending checklist.
+See `CHANGELOG.md` for versioned history (v0.1.0 → v0.1.27) and pending checklist.

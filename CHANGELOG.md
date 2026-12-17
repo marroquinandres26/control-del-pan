@@ -850,6 +850,25 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 
 ---
 
+## [v0.1.27] — 2026-12-17 — Respaldo documental y reinicio de datos para inicio de operación
+
+### [Agregado]
+- **Respaldo de la documentación previa:** tag de Git `documentacion-2026-12-17` (commit `3749d49`, publicado en `origin`) y ZIP `Control-del-Pan-documentacion-2026-12-17.zip` con `docs/` (`PROCESOS.md`, `CAPTURAS.md`, `GIT.md` e imágenes), `CHANGELOG.md`, `AGENTS.md`, `README.md` de `public/` y el volcado `ESTADO-2026-12-17-antes-de-limpiar.json` (sin `password_hash`).
+
+### [Eliminado]
+- **Datos de demostración en Supabase** para iniciar operación desde cero: 4 productos (incluida `Hamburguesa fucsia`), 2 lotes, 3 movimientos, 1 pedido `#353` con su detalle y factura, 1 cliente `David` y 1 categoría `General`. Se conservaron el empleado administrador (id 5) y los cargos `Administrador` y `Almacenista`.
+
+### [Modificado]
+- **`docs/PROCESOS.md` §12.1, §12.3.1, §12.4 y §14** — estado observado al 2026-12-17 con la base vacía y respaldo documental; hoja de ruta ajustada.
+- **`AGENTS.md` y `public/README.md`** — estado actual y pendientes actualizados a la base limpia.
+- **`CHANGELOG.md`** — estado del sistema, pendientes y bitácora al día.
+
+### [Validación realizada]
+- `GET /api/productos`, `/api/lotes`, `/api/movimientos`, `/api/pedidos` y `/api/clientes` → `200 []`; `/api/empleados` → 1 cuenta; `/api/me` → admin; login `200`.
+- `npm test` → **121/121 pruebas correctas** sobre base vacía; conteos iniciales y finales `{productos:0, lotes:0, movimientos:0, pedidos:0, clientes:0}`. La categoría `General` que creó la suite se eliminó después para dejar el catálogo en 0.
+
+---
+
 ### [Estado del sistema]
 - Autenticación con sesión, guard de páginas y `requireAuth` en toda la API.
 - Catálogo de productos con alta, edición y eliminación segura (bloqueada si tiene lotes o pedidos).
@@ -864,19 +883,26 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 - Empleados con contraseña cifrada y gestión de cuentas (editar, cambiar contraseña, activar/desactivar, eliminar con historial protegido); columna `empleado.activo` creada en Supabase.
 - Suite E2E de **121 pruebas** ejecutable con `npm test`, con datos temporales y limpieza automática.
 - Capturas de pantalla de los procedimientos en `docs/img/procedimientos/` (índice en `docs/CAPTURAS.md`).
-- Inventario con 1 lote real (`L-20261212-479`, 10 und) y su movimiento de entrada; 0 pedidos y 0 clientes.
+- Base limpia para inicio de operación: 0 productos, 0 lotes, 0 movimientos, 0 clientes, 0 pedidos y 0 categorías; 1 empleado administrador y 2 cargos. El respaldo documental previo está en el tag `documentacion-2026-12-17`.
 
 ### [Pendiente] — Prioridad alta
 - [ ] Pruebas unitarias con Jest + Supertest para las rutas (la suite E2E ya cubre el flujo completo contra la base real).
-- [ ] Nombre de categoría en la API o en el panel si se vuelven a usar categorías (hoy todo va a "General").
+- [ ] Roles y permisos por cargo (hoy cualquier empleado autenticado puede administrar todo).
+- [ ] Sesiones y bloqueo de login persistentes (hoy `MemoryStore` y contador en memoria).
+- [ ] Cambiar la clave semilla del administrador antes de publicar.
 
 ### [Pendiente] — Prioridad media
 - [ ] Filtros y paginación del lado del servidor para lotes, movimientos y pedidos.
 - [ ] Gráficas y comparación entre períodos en los reportes.
+- [ ] Transacciones RPC en Supabase para pedidos, lotes y movimientos.
+- [ ] Factura en PDF o imprimible.
 
 ### [Pendiente] — Prioridad baja
 - [ ] Token anti-CSRF.
 - [ ] Respaldo y restauración de datos desde la app.
+- [ ] Despliegue en producción con HTTPS, `trust proxy`, CI y respaldos automáticos.
+
+> Catálogo completo de pendientes y hoja de ruta priorizada en `docs/PROCESOS.md` §12.3–12.4.
 
 ---
 
@@ -911,7 +937,11 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 | 2026-12-12 | Andres | **Publicación en GitHub** (`marroquinandres26/control-del-pan`, rama `main`) y 4 capturas del repositorio anexadas en el Anexo A | `docs/img/publicacion/`, `docs/PROCESOS.md`, `docs/CAPTURAS.md` | ✅ Hecho |
 | 2026-12-12 | Andres | **Capturas de Git** (`git --version` y `git config --global --list`) anexadas en A.11, generadas desde la salida real de los comandos | `scripts/capturas.js`, `docs/img/publicacion/`, `docs/PROCESOS.md` | ✅ Hecho |
 | 2026-12-14 | Andres | **Gestión de empleados**: `GET /api/empleados`, `PATCH` (datos), `PATCH …/clave`, `PATCH …/estado` (con guardas de auto-desactivación y último administrador) y `DELETE` (solo sin historial); tabla, tarjetas y diálogos en `empleado.html`; login rechaza cuentas desactivadas (`403`) y 15 pruebas nuevas | `server.js`, `public/empleado.html`, `public/css/styles.css`, `tests/e2e.js`, `scripts/capturas.js` | ✅ Hecho |
-| — | — | *(Pendiente)* Ejecutar en Supabase `ALTER TABLE empleado ADD COLUMN IF NOT EXISTS activo BOOLEAN NOT NULL DEFAULT TRUE;` para habilitar Activar/Desactivar | Supabase | ⏳ Pendiente |
+| 2026-12-16 | Andres | **Flujo de estados del pedido**: `pendiente → alistamiento → salida → entregado` (cancelar desde cualquier fase no final repone inventario), migración de `pedido_estado_check` a 5 estados, botones por fase en `pedido.html`, suite corregida y ampliada a **121 pruebas** | `server.js`, `public/pedido.html`, `tests/e2e.js`, `docs/PROCESOS.md`, `CHANGELOG.md` | ✅ Hecho |
+| 2026-12-16 | Andres | **Nuevo producto en diálogo modal** desde el panel (nombre, precio, descripción; stock inicial 0) y captura actualizada | `public/inventario.html`, `scripts/capturas.js`, `docs/CAPTURAS.md` | ✅ Hecho |
+| 2026-12-16 | Andres | **Documentación de pendientes, hoja de ruta y estado actual**; guía de Git (`docs/GIT.md`) enlazada en índices y changelog | `docs/PROCESOS.md`, `AGENTS.md`, `public/README.md`, `CHANGELOG.md`, `docs/GIT.md` | ✅ Hecho |
+| 2026-12-17 | Andres | **Respaldo documental y reinicio de datos**: tag `documentacion-2026-12-17` y ZIP de entrega; base vacía (0 productos, lotes, movimientos, pedidos, clientes y categorías), conservando admin y cargos | Supabase, Git, `docs/PROCESOS.md`, `AGENTS.md`, `CHANGELOG.md` | ✅ Hecho |
+| — | — | Columna `empleado.activo` creada en Supabase (`ALTER TABLE empleado ADD COLUMN IF NOT EXISTS activo BOOLEAN NOT NULL DEFAULT TRUE`) | Supabase | ✅ Hecho |
 | — | — | *(Pendiente)* Pruebas unitarias con Jest + Supertest | `tests/` | ⏳ Pendiente |
 
 ---

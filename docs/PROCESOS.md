@@ -720,20 +720,23 @@ ALTER TABLE empleado ADD COLUMN IF NOT EXISTS activo BOOLEAN NOT NULL DEFAULT TR
 
 ## 12. Datos actuales y deuda técnica
 
-### 12.1 Estado observado (2026-12-16)
+### 12.1 Estado observado (2026-12-17)
+
+Sistema reiniciado para iniciar operación con datos reales:
 
 | Dato | Valor |
 |---|---|
-| Productos | 4: 3 de semilla con `precio: 7200` (`Hamburguesa Artesanal` 23, `Hamburguesa Brioche` 24, `Hamburguesa Ajonjolí Negro` 25) y 1 creado desde el panel (`Hamburguesa fucsia` 181, `precio: 7500`, `stock: 0`) |
-| Lotes | 2: `L-20261212-479` (Hamburguesa Brioche, 10 und; disponible 0 tras el pedido `#353`) y `L-20261216-181` (Hamburguesa Artesanal, 10 und; disponible 10) |
-| Movimientos | 3: entrada de producción del lote 19, salida del pedido `#353` y entrada de producción del lote 148 |
-| Pedidos y facturas | 1: pedido `#353` en estado `pendiente`, cliente `David`, 10 und de `Hamburguesa Brioche` a 7200, total 72000 |
-| Clientes | 1: `David` (documento `102364533`) |
-| Empleados | 1: cuenta administradora (id 5, cargo `Administrador`, activa) con correo editado desde el panel (ya no es el correo semilla `admin@controlpan.com`); conserva la clave de semilla |
+| Productos | 0 (catálogo vacío; al crear el primero se recrea la categoría `General`) |
+| Lotes | 0 |
+| Movimientos | 0 |
+| Pedidos, detalles y facturas | 0 |
+| Clientes | 0 |
+| Categorías | 0 |
+| Empleados | 1: cuenta administradora (id 5, cargo `Administrador`, activa) con correo editado desde el panel; conserva la clave de semilla pendiente de cambio |
 | Cargos | 2: `Administrador` y `Almacenista` |
 | Esquema aplicado | `pedido_estado_check` con los 5 estados y `empleado.activo` creados en Supabase |
 
-Los datos distintos de la semilla (`Hamburguesa fucsia`, lote `L-20261216-181`, cliente `David` y pedido `#353`) se crearon desde la interfaz para probar el flujo; se pueden conservar como demostración o limpiar antes de operar en producción (ver §12.3.1).
+El estado anterior de demostración (4 productos, 2 lotes, 3 movimientos, pedido `#353`, cliente `David` y su factura) quedó documentado y respaldado en el tag de Git `documentacion-2026-12-17` (commit `3749d49`) y en el ZIP de entrega del 17/12/2026; después se eliminó de Supabase para arrancar operación desde cero.
 
 ### 12.2 Desfase de stock: resuelto
 
@@ -760,7 +763,7 @@ Catálogo consolidado de lo que falta para operar en producción y seguir mejora
 | Base de datos y migraciones | El esquema y los `ALTER` viven solo en `AGENTS.md`; `pedido_estado_check` y `empleado.activo` ya están aplicados en Supabase | Versionar migraciones SQL en el repositorio (`supabase/migrations/` o `docs/migraciones/`) y aplicarlas por entorno |
 | Respaldos | Sin política de backup ni restauración documentada | Definir respaldos automáticos de Supabase, probar una restauración y documentar el procedimiento |
 | Clave semilla | La cuenta administradora actual conserva la clave de semilla `Admin1234` (y su correo ya no es el semilla) | Cambiarla antes de publicar y no reutilizarla en otros entornos |
-| Datos de demostración | Hay 4 productos, 2 lotes, 1 cliente y 1 pedido `#353` pendiente creados desde la interfaz | Decidir si se conservan como demo o se limpian antes de producción respetando las FKs y el historial |
+| Datos de demostración | Ya eliminados: los datos de prueba (4 productos, 2 lotes, 3 movimientos, 1 pedido, 1 cliente y la categoría `General`) se borraron el 2026-12-17 | La base quedó limpia para cargar datos reales; el respaldo documental está en el tag `documentacion-2026-12-17` y en el ZIP de entrega |
 
 #### 12.3.2 Seguridad y control de acceso
 
@@ -816,7 +819,7 @@ Catálogo consolidado de lo que falta para operar en producción y seguir mejora
 
 | Prioridad | Objetivo | Puntos mínimos |
 |---|---|---|
-| P0 — Antes de publicar | Operar con seguridad y sin perder datos | HTTPS + `NODE_ENV=production` + `trust proxy`; `SESSION_SECRET` propio; cambiar clave del admin; respaldos y restauración probados; limpiar o decidir datos de demo |
+| P0 — Antes de publicar | Operar con seguridad y sin perder datos | HTTPS + `NODE_ENV=production` + `trust proxy`; `SESSION_SECRET` propio; cambiar clave del admin; respaldos y restauración probados; base ya limpia para cargar datos reales |
 | P1 — Seguridad y acceso | Reducir riesgo interno | Roles/permisos por cargo; sesiones y bloqueo de login persistentes; CSRF y cabeceras de seguridad; auditoría administrativa; recuperación de contraseña |
 | P2 — Integridad | Evitar estados parciales | RPC transaccionales para pedidos/lotes/movimientos; retirar endpoint legado; migraciones SQL versionadas |
 | P3 — Producto | Completar la operación diaria | Factura PDF/imprimible; gráficas y PDF en reportes; notificaciones de vencimientos/pedidos; paginación y filtros; gestión de categorías |
@@ -914,6 +917,7 @@ Cada proceso descrito aquí corresponde a una versión del `CHANGELOG.md`:
 | Diálogo "Nuevo producto" en el panel | v0.1.24 |
 | Pendientes, deuda técnica, hoja de ruta y estado actual | v0.1.25 |
 | Flujo de trabajo de Git y convenciones de commits (`docs/GIT.md`) | v0.1.26 |
+| Respaldo documental y reinicio de datos para inicio de operación | v0.1.27 |
 
 La guía de ramas, commits y publicación está en `docs/GIT.md`.
 

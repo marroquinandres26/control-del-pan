@@ -59,7 +59,7 @@ git clone https://github.com/marroquinandres26/control-del-pan.git
 ## Pendientes
 El catálogo completo está en `docs/PROCESOS.md` §12.3 y la hoja de ruta priorizada en §12.4:
 
-- **Antes de publicar:** HTTPS con `NODE_ENV=production` y `trust proxy`, `SESSION_SECRET` propio, cambiar la clave del admin, respaldos de Supabase y decidir si se conservan los datos de demostración.
+- **Antes de publicar:** HTTPS con `NODE_ENV=production` y `trust proxy`, `SESSION_SECRET` propio, cambiar la clave del admin y respaldos de Supabase antes de cargar datos reales (la base ya está limpia).
 - **Seguridad:** roles/permisos por cargo, sesiones y bloqueo de login persistentes, token CSRF, cabeceras de seguridad, auditoría administrativa y recuperación de contraseña.
 - **Datos:** operaciones de pedidos/lotes/movimientos en funciones RPC transaccionales, retirar el endpoint legado de stock y versionar las migraciones SQL.
 - **Producto:** factura PDF/imprimible, gráficas y PDF en reportes, notificaciones, paginación/filtros, categorías y CSV de clientes/empleados.
