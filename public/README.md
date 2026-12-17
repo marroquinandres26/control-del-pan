@@ -54,3 +54,12 @@ git clone https://github.com/marroquinandres26/control-del-pan.git
 - `docs/CAPTURAS.md` — índice y galería de las capturas de pantalla de cada procedimiento (`npm run capturas`); también están anexadas en `docs/PROCESOS.md` (Anexo A).
 - `CHANGELOG.md` — historial de versiones.
 - `AGENTS.md` — configuración, esquema de Supabase y convenciones.
+
+## Pendientes
+El catálogo completo está en `docs/PROCESOS.md` §12.3 y la hoja de ruta priorizada en §12.4:
+
+- **Antes de publicar:** HTTPS con `NODE_ENV=production` y `trust proxy`, `SESSION_SECRET` propio, cambiar la clave del admin, respaldos de Supabase y decidir si se conservan los datos de demostración.
+- **Seguridad:** roles/permisos por cargo, sesiones y bloqueo de login persistentes, token CSRF, cabeceras de seguridad, auditoría administrativa y recuperación de contraseña.
+- **Datos:** operaciones de pedidos/lotes/movimientos en funciones RPC transaccionales, retirar el endpoint legado de stock y versionar las migraciones SQL.
+- **Producto:** factura PDF/imprimible, gráficas y PDF en reportes, notificaciones, paginación/filtros, categorías y CSV de clientes/empleados.
+- **Calidad:** pruebas unitarias/integración (Jest/Supertest o `node:test`), CI con GitHub Actions, ESLint/Prettier y auditorías de accesibilidad.

@@ -724,13 +724,16 @@ ALTER TABLE empleado ADD COLUMN IF NOT EXISTS activo BOOLEAN NOT NULL DEFAULT TR
 
 | Dato | Valor |
 |---|---|
-| Productos | 3, todos con `precio: 7200` |
-| Lotes | 1 (`L-20261212-479`, Hamburguesa Brioche, 10 und) |
-| Movimientos | 1 (entrada de producción del lote) |
-| Pedidos, facturas y clientes | 0 |
-| Empleados | 1 (`admin@controlpan.com`, semilla) |
+| Productos | 4: 3 de semilla con `precio: 7200` (`Hamburguesa Artesanal` 23, `Hamburguesa Brioche` 24, `Hamburguesa Ajonjolí Negro` 25) y 1 creado desde el panel (`Hamburguesa fucsia` 181, `precio: 7500`, `stock: 0`) |
+| Lotes | 2: `L-20261212-479` (Hamburguesa Brioche, 10 und; disponible 0 tras el pedido `#353`) y `L-20261216-181` (Hamburguesa Artesanal, 10 und; disponible 10) |
+| Movimientos | 3: entrada de producción del lote 19, salida del pedido `#353` y entrada de producción del lote 148 |
+| Pedidos y facturas | 1: pedido `#353` en estado `pendiente`, cliente `David`, 10 und de `Hamburguesa Brioche` a 7200, total 72000 |
+| Clientes | 1: `David` (documento `102364533`) |
+| Empleados | 1: cuenta administradora (id 5, cargo `Administrador`, activa) con correo editado desde el panel (ya no es el correo semilla `admin@controlpan.com`); conserva la clave de semilla |
+| Cargos | 2: `Administrador` y `Almacenista` |
+| Esquema aplicado | `pedido_estado_check` con los 5 estados y `empleado.activo` creados en Supabase |
 
-El inventario se reinició y el catálogo se volvió a cargar con `Hamburguesa Artesanal` (23), `Hamburguesa Brioche` (24) y `Hamburguesa Ajonjolí Negro` (25).
+Los datos distintos de la semilla (`Hamburguesa fucsia`, lote `L-20261216-181`, cliente `David` y pedido `#353`) se crearon desde la interfaz para probar el flujo; se pueden conservar como demostración o limpiar antes de operar en producción (ver §12.3.1).
 
 ### 12.2 Desfase de stock: resuelto
 
@@ -740,16 +743,84 @@ El desfase anterior (`stock: 47` vs. lotes `0`) se cerró al vaciar lotes y movi
 2. Todo ingreso entra por `POST /api/lotes` o `POST /api/movimientos`.
 3. `PATCH /api/productos/:id/stock` queda como legado y no debe usarse para operar.
 
-### 12.3 Pendientes
+### 12.3 Pendientes y deuda técnica
+
+Catálogo consolidado de lo que falta para operar en producción y seguir mejorando el sistema. Cada bloque indica el estado actual y la acción recomendada.
+
+#### 12.3.1 Puesta en producción y operación
+
+| Tema | Estado actual | Acción recomendada |
+|---|---|---|
+| Despliegue | Solo corre en local (`npm start`, puerto 3000); no hay hosting, dominio ni gestor de procesos | Publicar en un proveedor (Render, Railway, Fly, VPS), definir `PORT`, usar PM2/systemd o el gestor del proveedor y `NODE_ENV=production` |
+| HTTPS y cookie `secure` | La cookie usa `secure: NODE_ENV === "production"`; sin HTTPS en producción el login no funcionaría | Servir detrás de HTTPS (plataforma o proxy reverso con certificado) y activar `NODE_ENV=production` |
+| Proxy reverso | No se configura `trust proxy`; detrás de un proxy la IP del límite de intentos sería la del proxy | Ejecutar `app.set("trust proxy", 1)` (o el valor del proveedor) al desplegar |
+| `SESSION_SECRET` | Hay un valor de respaldo en el código; el valor real está en `.env` (no versionado) | Usar un secreto largo y aleatorio por entorno y rotarlo si se filtra |
+| Sesiones | `express-session` con `MemoryStore` por defecto: se pierden al reiniciar y no escalan a varias instancias | Configurar un almacén persistente (Redis, tabla de Supabase u otro store compatible) |
+| Bloqueo de login | Contador en memoria del proceso (3 fallos por correo+IP durante 15 min): se reinicia con el servidor y no se comparte entre instancias | Moverlo a un almacén compartido (Redis/Supabase) si se necesita persistencia o varios procesos |
+| Base de datos y migraciones | El esquema y los `ALTER` viven solo en `AGENTS.md`; `pedido_estado_check` y `empleado.activo` ya están aplicados en Supabase | Versionar migraciones SQL en el repositorio (`supabase/migrations/` o `docs/migraciones/`) y aplicarlas por entorno |
+| Respaldos | Sin política de backup ni restauración documentada | Definir respaldos automáticos de Supabase, probar una restauración y documentar el procedimiento |
+| Clave semilla | La cuenta administradora actual conserva la clave de semilla `Admin1234` (y su correo ya no es el semilla) | Cambiarla antes de publicar y no reutilizarla en otros entornos |
+| Datos de demostración | Hay 4 productos, 2 lotes, 1 cliente y 1 pedido `#353` pendiente creados desde la interfaz | Decidir si se conservan como demo o se limpian antes de producción respetando las FKs y el historial |
+
+#### 12.3.2 Seguridad y control de acceso
+
+| Tema | Estado actual | Acción recomendada |
+|---|---|---|
+| Roles y permisos | `requireAuth` solo valida que haya sesión; cualquier empleado autenticado puede gestionar empleados, catálogo, lotes, pedidos, reportes y exportaciones | Implementar roles/permisos por cargo (por ejemplo administrador vs. operador) y aplicar autorización por ruta |
+| CSRF | Sin token anti-CSRF; la cookie es `sameSite=lax` | Añadir token CSRF (o patrón double-submit) en formularios y peticiones mutantes |
+| Cabeceras de seguridad | Sin Helmet, CSP ni HSTS | Añadir `helmet` o cabeceras equivalentes y revisar la CSP de los scripts inline |
+| Recuperación de contraseña | No hay flujo de olvido/restablecimiento por correo; solo un administrador autenticado cambia la clave | Definir flujo con token temporal y correo, o documentar el restablecimiento por administrador como único medio |
+| Política de contraseñas | Solo longitud mínima de 8 caracteres | Evaluar requisitos de complejidad, caducidad o bloqueo de claves filtradas |
+| Fuerza bruta distribuida | Límite por correo+IP en un solo proceso | Considerar CAPTCHA, bloqueo por cuenta persistente o lista de IP sospechosas |
+| Auditoría administrativa | Los movimientos de inventario son auditables, pero los cambios de productos, clientes y empleados no dejan historial | Añadir tabla de auditoría (`quién`, `qué`, `cuándo`, valor anterior/nuevo) |
+| Autenticación adicional | Solo usuario y contraseña; sin 2FA | Evaluar 2FA para cuentas administrativas |
+
+#### 12.3.3 Integridad de datos
+
+| Tema | Estado actual | Acción recomendada |
+|---|---|---|
+| Transacciones | Las operaciones de pedidos (FIFO, detalle, factura, movimientos, stock) y de lotes/movimientos se hacen con varias llamadas a Supabase y compensaciones manuales | Mover las operaciones críticas a funciones RPC/PLpgSQL transaccionales en Supabase para evitar estados parciales ante fallos de red o del proceso |
+| Endpoint legado | `PATCH /api/productos/:id/stock` cambia `stock` sin crear movimiento y puede desincronizar lotes vs. stock | Retirarlo o restringirlo a mantenimiento y corregir desfases solo con movimientos; `movimiento.html` ya usa `POST /api/movimientos` |
+| Categorías | `categoria` existe; el alta automática crea "General" si no hay categorías y no hay UI para gestionarlas | Editor de categorías o asignación desde el formulario de producto |
+| Lotes vencidos | Los lotes vencidos no se venden pero siguen ocupando `disponible` hasta anulación o merma | Facilitar la anulación de vencidos desde el panel y avisar en las alertas |
+| Consistencia factura/pedido | La factura se crea junto al pedido con compensación manual; no hay verificación periódica | Añadir una comprobación de integridad (`pedido` sin `factura` o `detalle`, `stock` vs. `disponible`) |
+
+#### 12.3.4 Funcionalidad pendiente
 
 | Tema | Detalle |
 |---|---|
-| Pruebas automatizadas | No hay Jest + Supertest (la suite E2E cubre 121 casos) |
-| Bloqueo de login | En memoria del proceso: se reinicia con el servidor |
-| Endpoint legado | `PATCH /api/productos/:id/stock` no genera movimiento |
-| Reportes | Se agregan en memoria sobre todos los pedidos del período; sin paginación |
-| CSRF | No hay token anti-CSRF (cookie `sameSite=lax`) |
-| CHECK de estados del pedido | `pedido_estado_check` debe incluir `alistamiento` y `salida`; sin la migración, avanzar de fase responde `500` |
+| Facturación | No hay factura en PDF ni versión imprimible; la factura solo existe en la base y en la respuesta de la API |
+| Reportes | Sin gráficas, comparación entre períodos, exportación a PDF ni envío programado; el agregado es en memoria y sin paginación |
+| Reportes: zona horaria | Los días se agrupan por la fecha local del servidor, no por la zona horaria del cliente |
+| Exportaciones CSV | Existen inventario, pedidos y movimientos; no hay CSV de clientes ni de empleados |
+| Notificaciones | Sin correos ni avisos de vencimientos, pedidos nuevos o cambios de estado |
+| Pedidos | Solo se editan o eliminan en `pendiente`; no hay edición de cantidades en fases posteriores ni devoluciones/notas crédito |
+| Paginación y filtros | `GET /api/pedidos` y `GET /api/movimientos` devuelven máximo 200 sin paginación; lotes, clientes, productos y empleados no tienen paginación; no hay filtros de servidor (búsqueda/fechas) |
+| Historial | Sin historial de precios de productos ni de cambios de datos maestros |
+| Catálogo | Sin imagen ni código/SKU de producto; la descripción es opcional y de texto libre |
+| Usuarios | Sin perfil para editar los propios datos ni cierre de sesiones remotas |
+| Interfaz | Sin modo oscuro ni preferencias de usuario; textos solo en español |
+
+#### 12.3.5 Pruebas, calidad y CI
+
+| Tema | Estado actual | Acción recomendada |
+|---|---|---|
+| Pruebas | Suite E2E de 121 casos (`npm test`) que requiere el servidor arriba y la cuenta admin; no hay pruebas unitarias ni de integración aisladas | Añadir Jest/Supertest o `node:test` para lógica pura y endpoints con Supabase simulado, y separar la suite E2E |
+| CI/CD | Sin workflows de GitHub Actions | Pipeline que ejecute `node --check`, pruebas y (opcional) capturas o despliegue |
+| Linter y formato | Sin ESLint/Prettier configurados | Añadir ESLint y Prettier o un estándar equivalente |
+| Accesibilidad y rendimiento | Sin pruebas automatizadas de accesibilidad (axe/Lighthouse) ni de carga | Incluir auditorías básicas en CI y medir tiempos con volúmenes grandes |
+| Dependencia de Chrome | `npm run capturas` y las pruebas manuales usan Chrome/Edge local vía `puppeteer-core` | Documentar `CHROME_PATH` o usar Puppeteer con navegador gestionado en CI |
+| Cobertura | No se mide cobertura de la suite E2E | Definir objetivos y reporte de cobertura en CI |
+
+### 12.4 Hoja de ruta sugerida
+
+| Prioridad | Objetivo | Puntos mínimos |
+|---|---|---|
+| P0 — Antes de publicar | Operar con seguridad y sin perder datos | HTTPS + `NODE_ENV=production` + `trust proxy`; `SESSION_SECRET` propio; cambiar clave del admin; respaldos y restauración probados; limpiar o decidir datos de demo |
+| P1 — Seguridad y acceso | Reducir riesgo interno | Roles/permisos por cargo; sesiones y bloqueo de login persistentes; CSRF y cabeceras de seguridad; auditoría administrativa; recuperación de contraseña |
+| P2 — Integridad | Evitar estados parciales | RPC transaccionales para pedidos/lotes/movimientos; retirar endpoint legado; migraciones SQL versionadas |
+| P3 — Producto | Completar la operación diaria | Factura PDF/imprimible; gráficas y PDF en reportes; notificaciones de vencimientos/pedidos; paginación y filtros; gestión de categorías |
+| P4 — Calidad | Sostener el crecimiento | Pruebas unitarias/integración; CI con GitHub Actions; linter; auditoría de accesibilidad |
 
 ---
 
@@ -761,7 +832,7 @@ Pruebas automatizadas de extremo a extremo (servidor arriba):
 npm test        # 121 pruebas: sesión, catálogo, lotes (alta/edición/anulación/borrado), movimientos, clientes, pedidos y estados, reportes, CSV y empleados (gestión incluida)
 ```
 
-La suite crea datos temporales `E2E-<timestamp>`, limpia la base al terminar y compara los conteos iniciales con los finales. También admite `BASE_URL`, `E2E_CORREO` y `E2E_CLAVE` como variables de entorno.
+La suite crea datos temporales `E2E-<timestamp>`, limpia la base al terminar y compara los conteos iniciales con los finales. También admite `BASE_URL`, `E2E_CORREO` y `E2E_CLAVE` como variables de entorno; si la cuenta administradora cambió de correo o clave respecto a la semilla, hay que exportarlas (en PowerShell: `$env:E2E_CORREO='correo'; $env:E2E_CLAVE='clave'; npm test`) o la suite responde `401` en el login inicial.
 
 ### 13.1 Capturas de pantalla
 
@@ -875,6 +946,15 @@ Reglas que conviene recordar durante el recorrido:
 ### 15.1 Qué no se puede hacer todavía
 
 - Reportes con gráficas, comparación entre períodos o exportación a PDF.
+- Factura en PDF o imprimible (la factura solo está en la API y en la base).
+- Roles y permisos diferenciados: cualquier empleado autenticado puede administrar todo.
+- Recuperación de contraseña por correo (solo cambio por un administrador autenticado).
+- Notificaciones automáticas de vencimientos, pedidos nuevos o cambios de estado.
+- Edición de pedidos en fases posteriores a `pendiente` y devoluciones parciales.
+- Paginación y filtros de servidor en listados; exportación CSV de clientes y empleados.
+- Despliegue en producción, CI/CD y respaldos automatizados documentados.
+
+El detalle completo con acciones recomendadas está en §12.3 y la priorización por fases en §12.4.
 
 ---
 

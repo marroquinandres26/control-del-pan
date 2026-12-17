@@ -811,6 +811,30 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 
 ---
 
+## [v0.1.25] — 2026-12-16 — Documentación de pendientes y hoja de ruta
+
+### [Agregado]
+- **Catálogo de pendientes y deuda técnica** en `docs/PROCESOS.md` §12.3, organizado en cinco bloques con estado actual y acción recomendada:
+  - Puesta en producción y operación: despliegue, HTTPS y cookie `secure`, `trust proxy`, `SESSION_SECRET`, `MemoryStore`, bloqueo de login en memoria, migraciones SQL, respaldos, clave semilla y datos de demostración.
+  - Seguridad y control de acceso: roles/permisos, CSRF, cabeceras de seguridad, recuperación de contraseña, política de claves, fuerza bruta, auditoría administrativa y 2FA.
+  - Integridad de datos: transacciones/RPC en Supabase, endpoint legado de stock, categorías, lotes vencidos y consistencia factura/pedido.
+  - Funcionalidad pendiente: factura PDF/imprimible, reportes, zona horaria, CSV, notificaciones, edición de pedidos, paginación/filtros, historial, catálogo, usuarios e interfaz.
+  - Pruebas, calidad y CI: pruebas unitarias/integración, GitHub Actions, linter, accesibilidad/rendimiento, dependencia de Chrome y cobertura.
+- **Hoja de ruta priorizada** en `docs/PROCESOS.md` §12.4 (P0 antes de publicar → P4 calidad).
+- **Resumen de pendientes** en `public/README.md` y `AGENTS.md` (`Pending / Roadmap`), con enlaces a §12.3–12.4.
+
+### [Modificado]
+- **`docs/PROCESOS.md` §12.1** — estado observado actualizado al 2026-12-16: 4 productos (3 semilla + `Hamburguesa fucsia` 181), 2 lotes, 3 movimientos, 1 pedido `#353` pendiente (cliente `David`, total 72000), 1 cliente y 1 empleado admin; se distingue lo de semilla de los datos de prueba creados desde la interfaz.
+- **`docs/PROCESOS.md` §15.1** — lista ampliada de lo que todavía no se puede hacer, con referencia a §12.3–12.4.
+- **`docs/PROCESOS.md` §13** — nota para ejecutar `npm test` con `E2E_CORREO`/`E2E_CLAVE` cuando la cuenta administradora ya no usa el correo/clave semilla.
+- **`AGENTS.md`** — estado actual y resumen de pendientes actualizados (cuenta administradora editada desde el panel, suite con credenciales por entorno); referencia al changelog v0.1.25.
+
+### [Validación realizada]
+- Documentación contrastada con el código y la base actuales (conteos y datos verificados en Supabase); sin cambios en `server.js`, JS del frontend ni `tests/e2e.js`.
+- `npm test` → **121/121 pruebas correctas**; conteos iniciales y finales coinciden (4 productos, 2 lotes, 3 movimientos, 1 pedido, 1 cliente). Como la cuenta administradora actual cambió de correo desde el panel, la suite se ejecutó con `E2E_CORREO` y `E2E_CLAVE`.
+
+---
+
 ### [Estado del sistema]
 - Autenticación con sesión, guard de páginas y `requireAuth` en toda la API.
 - Catálogo de productos con alta, edición y eliminación segura (bloqueada si tiene lotes o pedidos).
