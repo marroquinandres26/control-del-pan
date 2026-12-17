@@ -38,7 +38,7 @@ Variables opcionales:
 | 01 | `01-inicio-sesion.png` | Formulario de ingreso | Autenticación (§2) |
 | 02 | `02-panel-inventario.png` | KPIs, alerta de vencimiento y lotes en existencia | Panel de inventario (§8) |
 | 03 | `03-panel-inventario-completo.png` | Panel completo: productos, estados y aviso de desfase | Panel de inventario (§8) |
-| 04 | `04-nuevo-producto.png` | Formulario de alta de producto | Catálogo (§9) |
+| 04 | `04-nuevo-producto.png` | Diálogo de alta de producto | Catálogo (§9) |
 | 05 | `05-registrar-lote.png` | Alta de lote con producto, cantidad, fechas y número sugerido | Registro de lote (§3) |
 | 06 | `06-lotes-registrados.png` | Tabla de lotes con disponible, estado y acciones | Gestión de lotes (§3.6–3.8) |
 | 07 | `07-lotes-registrados-completo.png` | Página completa con formulario y listado | Gestión de lotes (§3) |
@@ -92,7 +92,7 @@ gestión de cuentas (editar, contraseña, estado y borrado protegido).
 
 ![Nuevo producto](img/procedimientos/04-nuevo-producto.png)
 
-*04 — Alta de producto con nombre, precio y descripción. El stock inicial es 0.*
+*04 — Diálogo "Nuevo producto": nombre, precio y descripción; el stock inicial es 0.*
 
 ### Lotes de producción
 

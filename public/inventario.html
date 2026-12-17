@@ -41,21 +41,22 @@
 </form>
 <table><caption class="sr" style="position:absolute;left:-999px">Productos en existencia</caption><thead><tr><th scope="col">Producto</th><th scope="col">Stock</th><th scope="col">Precio</th><th scope="col">Vence</th><th scope="col">Estado</th><th scope="col">Acciones</th></tr></thead><tbody id="cuerpo-productos"></tbody></table>
 <ul class="lots" id="productos-movil"></ul>
-<div id="vaciodatos" class="alert" role="status" hidden><b class="ic" aria-hidden="true">!</b><p><strong>No hay productos registrados.</strong> Agregue uno desde "Registrar lote".</p></div>
-<div class="actions"><a class="btn pri" href="#nuevo-producto">Nuevo producto</a><a class="btn sec" href="movimiento.html">Registrar movimiento de stock</a></div>
+<div id="vaciodatos" class="alert" role="status" hidden><b class="ic" aria-hidden="true">!</b><p><strong>No hay productos registrados.</strong> Agregue uno con "Nuevo producto" o registrando un lote.</p></div>
+<div id="msg-producto" class="alert" role="status" hidden></div>
+<div class="actions"><button class="btn pri" type="button" data-nuevo-producto aria-haspopup="dialog">Nuevo producto</button><a class="btn sec" href="movimiento.html">Registrar movimiento de stock</a></div>
 </section>
 
-<section id="nuevo-producto" aria-labelledby="np">
-<h2 id="np">Nuevo producto</h2>
-<p class="hint">El stock se carga después registrando un lote de producción.</p>
+<dialog id="dlg-nuevo" aria-labelledby="dlg-nuevo-titulo">
+<h2 id="dlg-nuevo-titulo">Nuevo producto</h2>
+<p class="hint">El stock inicial es 0: se carga después registrando un lote de producción.</p>
 <form id="form-producto" class="form2" novalidate>
- <div class="field" data-campo="nombre"><label for="p-nombre">Nombre *</label><input id="p-nombre" maxlength="100" autocomplete="off" placeholder="Ej. Pan de ajonjolí"><p class="msg" role="alert"></p></div>
- <div class="field" data-campo="precio"><label for="p-precio">Precio unitario</label><input id="p-precio" type="number" min="0" step="0.01" value="0" inputmode="decimal"><p class="msg" role="alert"></p></div>
- <div class="field full" data-campo="descripcion"><label for="p-descripcion">Descripción (opcional)</label><input id="p-descripcion" maxlength="200"><p class="msg" role="alert"></p></div>
- <div class="actions full"><button class="btn pri" type="submit">Guardar producto</button></div>
+<div class="field" data-campo="nombre"><label for="p-nombre">Nombre *</label><input id="p-nombre" maxlength="100" autocomplete="off" placeholder="Ej. Pan de ajonjolí"><p class="msg" role="alert"></p></div>
+<div class="field" data-campo="precio"><label for="p-precio">Precio unitario (COP)</label><input id="p-precio" type="number" min="0" step="0.01" value="0" inputmode="decimal"><p class="msg" role="alert"></p></div>
+<div class="field full" data-campo="descripcion"><label for="p-descripcion">Descripción (opcional)</label><input id="p-descripcion" maxlength="200" placeholder="Ej. Pan brioche para hamburguesa"><p class="msg" role="alert"></p></div>
+<div id="msg-nuevo" class="alert full" role="status" hidden></div>
+<div class="actions full"><button class="btn pri" type="submit">Guardar producto</button><button class="btn sec" type="button" id="p-cancelar">Cancelar</button></div>
 </form>
-<div id="msg-producto" class="alert" role="status" hidden></div>
-</section>
+</dialog>
 
 <dialog id="dlg-producto" aria-labelledby="dlg-titulo">
 <form id="form-editar" novalidate>
@@ -343,9 +344,12 @@
     }
   }
 
-  // Alta de producto desde el panel (stock inicial 0: entra con los lotes).
+  // Alta de producto en una ventana aparte (diálogo). El stock inicial es 0.
   var formProd = document.getElementById('form-producto');
   var msgProd = document.getElementById('msg-producto');
+  var dlgNuevo = document.getElementById('dlg-nuevo');
+  var msgNuevo = document.getElementById('msg-nuevo');
+  var pCancelar = document.getElementById('p-cancelar');
   var pNombre = document.getElementById('p-nombre');
   var pPrecio = document.getElementById('p-precio');
   var pDesc = document.getElementById('p-descripcion');
@@ -368,10 +372,45 @@
     msgProd.hidden = false;
   }
 
+  function mensajeNuevo(tipo, html){
+    if (!msgNuevo) return;
+    if (!html) { msgNuevo.hidden = true; msgNuevo.innerHTML = ''; return; }
+    msgNuevo.innerHTML = '<b class="ic" aria-hidden="true">' + (tipo === 'ok' ? '✓' : '!') + '</b><p>' + html + '</p>';
+    msgNuevo.hidden = false;
+  }
+
+  function abrirNuevo(){
+    if (!dlgNuevo) return;
+    formProd.reset();
+    pPrecio.value = '0';
+    errorCampo(pNombre, '');
+    errorCampo(pPrecio, '');
+    mensajeNuevo('', '');
+    if (typeof dlgNuevo.showModal === 'function') dlgNuevo.showModal();
+    else dlgNuevo.setAttribute('open', 'open');
+    pNombre.focus();
+  }
+
+  function cerrarNuevo(){
+    if (!dlgNuevo) return;
+    if (typeof dlgNuevo.close === 'function') dlgNuevo.close();
+    else dlgNuevo.removeAttribute('open');
+  }
+
+  document.addEventListener('click', function(e){
+    var btn = e.target.closest ? e.target.closest('[data-nuevo-producto]') : null;
+    if (btn) { abrirNuevo(); return; }
+    // Cerrar el diálogo al hacer clic fuera de la tarjeta.
+    if (dlgNuevo && e.target === dlgNuevo) cerrarNuevo();
+    if (dlg && e.target === dlg) cerrarEdicion();
+  });
+
+  if (pCancelar) pCancelar.addEventListener('click', cerrarNuevo);
+
   if (formProd) {
     formProd.addEventListener('submit', function(e){
       e.preventDefault();
-      mensajeProducto('', '');
+      mensajeNuevo('', '');
 
       var nombre = (pNombre.value || '').trim();
       var precio = Number(pPrecio.value === '' ? 0 : pPrecio.value);
@@ -400,11 +439,11 @@
       }).then(function(nuevo){
         formProd.reset();
         pPrecio.value = '0';
+        cerrarNuevo();
         mensajeProducto('ok', '<strong>Producto creado:</strong> ' + (nuevo.nombre || nombre) + '. Ya aparece en la tabla y en “Registrar lote”.');
         cargar();
-        pNombre.focus();
       }).catch(function(err){
-        mensajeProducto('err', '<strong>No se pudo crear el producto:</strong> ' + (err.message || err));
+        mensajeNuevo('err', '<strong>No se pudo crear el producto:</strong> ' + (err.message || err));
       }).then(function(){
         if (btn) btn.disabled = false;
       });

@@ -282,8 +282,12 @@ async function main() {
     await captura(page, "03-panel-inventario-completo", { fullPage: true });
 
     // 04 · Nuevo producto
-    await abrir(page, "/inventario.html", "#nuevo-producto");
-    await page.$eval("#nuevo-producto", function (el) { el.scrollIntoView({ block: "center" }); });
+    await abrir(page, "/inventario.html");
+    await page.click("[data-nuevo-producto]");
+    await page.waitForFunction(function () {
+      var d = document.getElementById("dlg-nuevo");
+      return d && d.open;
+    });
     await esperar(300);
     await captura(page, "04-nuevo-producto");
 

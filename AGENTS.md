@@ -131,7 +131,7 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 
 ## Frontend (static, served from `public/`)
 - `index.html` — **login real** → POST `/api/login` (redirects to `inventario.html` only on success)
-- `inventario.html` — panel real: KPIs de lotes vigentes, alerta de vencimientos (≤ 3 días), aviso de desfase stock vs lotes, listado de lotes con estado, tabla de productos con filtros, **estado de vencimiento por producto** (Vigente / Por vencer / Vencido / Sin lotes) y sección **Nuevo producto** (`POST /api/productos`, stock inicial 0)
+- `inventario.html` — panel real: KPIs de lotes vigentes, alerta de vencimientos (≤ 3 días), aviso de desfase stock vs lotes, listado de lotes con estado, tabla de productos con filtros, **estado de vencimiento por producto** (Vigente / Por vencer / Vencido / Sin lotes), diálogo **Nuevo producto** (`POST /api/productos`, stock inicial 0) y diálogo **Editar producto** (`PATCH /api/productos/:id`)
 - `lote.html` — **register lote with full traceability** → POST `/api/lotes` (loads products from GET `/api/productos`, auto-generates lote number, validates dates) + **list of registered lotes** with state and actions **Editar / Anular / Eliminar** (`PATCH`, `POST …/anular`, `DELETE`)
 - `movimiento.html` — **real movements**: loads lotes from GET `/api/lotes`, posts to POST `/api/movimientos`, shows stock + lot available and the movement history
 - `pedido.html` — **real orders**: loads clients/products/lotes, multi-line order, live summary card, FIFO lot discount, factura, edit/delete pending orders, history with phase badge (Pendiente / En alistamiento / En salida / Entregado / Cancelado) and phase actions (**A alistamiento**, **A salida**, **Entregar**, **Cancelar**)

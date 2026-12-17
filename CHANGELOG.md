@@ -793,6 +793,24 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 
 ---
 
+## [v0.1.24] — 2026-12-16 — Nuevo producto en diálogo
+
+### [Modificado]
+- **`public/inventario.html`** — el alta de producto pasó de una sección fija al final del panel a un **diálogo "Nuevo producto"** (`<dialog id="dlg-nuevo">`) que se abre con el botón **Nuevo producto** (escritorio y móvil), con formulario en dos columnas (nombre y precio) y descripción a ancho completo:
+  - Valida nombre obligatorio (≤ 100) y precio ≥ 0, con mensajes por campo.
+  - Conserva `stock: 0` al crear (`POST /api/productos`) y muestra confirmación en el panel.
+  - Se cierra con **Cancelar**, `Esc` o clic fuera; el foco inicial va al nombre.
+  - El mensaje de confirmación/eliminación queda en una alerta sobre las acciones del catálogo.
+- **`scripts/capturas.js`** — la captura `04-nuevo-producto.png` abre el diálogo en lugar de desplazarse a la sección.
+- **Documentación** — `docs/CAPTURAS.md`, `docs/PROCESOS.md` §9.2 y A.3, `AGENTS.md` y `public/README.md`.
+
+### [Validación realizada]
+- Prueba manual con Chrome (puppeteer): abrir diálogo, error de campo vacío, cancelar, crear producto, confirmación visible y eliminación del producto de prueba.
+- `npm test` → **121/121 pruebas correctas**; los conteos iniciales y finales coinciden (los datos temporales de la suite se limpian y los datos reales existentes no se tocan).
+- `npm run capturas` → **25 imágenes** regeneradas y limpieza del cliente y empleado temporales.
+
+---
+
 ### [Estado del sistema]
 - Autenticación con sesión, guard de páginas y `requireAuth` en toda la API.
 - Catálogo de productos con alta, edición y eliminación segura (bloqueada si tiene lotes o pedidos).

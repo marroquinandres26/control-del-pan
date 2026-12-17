@@ -587,7 +587,7 @@ Mantener el catálogo (nombre, descripción y precio) separado del inventario: c
 | Categoría: usa `id_categoria`; si no, la primera existente; si no hay, crea `General` | — |
 | `precio` y `stock` por defecto `0` | `201` con el producto creado |
 
-Desde el panel, **Nuevo producto** envía siempre `stock: 0`: el inventario entra después registrando un lote, para no crear desfases.
+Desde el panel, **Nuevo producto** abre un diálogo con nombre, precio y descripción y envía siempre `stock: 0`: el inventario entra después registrando un lote, para no crear desfases.
 
 ### 9.3 Edición
 
@@ -902,7 +902,7 @@ Productos con estado de vencimiento y aviso de desfase entre `stock` y lotes.
 
 ![Nuevo producto](img/procedimientos/04-nuevo-producto.png)
 
-Alta de producto con nombre, precio y descripción; el stock inicial es 0.
+Diálogo **Nuevo producto** con nombre, precio y descripción; el stock inicial es 0.
 
 ### A.4 Registro y gestión de lotes (§3)
 
