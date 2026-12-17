@@ -54,6 +54,7 @@ git clone https://github.com/marroquinandres26/control-del-pan.git
 - `docs/CAPTURAS.md` — índice y galería de las capturas de pantalla de cada procedimiento (`npm run capturas`); también están anexadas en `docs/PROCESOS.md` (Anexo A).
 - `CHANGELOG.md` — historial de versiones.
 - `AGENTS.md` — configuración, esquema de Supabase y convenciones.
+- `docs/GIT.md` — flujo de trabajo de Git: ramas, convenciones de commits y reglas para documentar cada cambio.
 
 ## Pendientes
 El catálogo completo está en `docs/PROCESOS.md` §12.3 y la hoja de ruta priorizada en §12.4:

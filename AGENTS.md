@@ -152,7 +152,7 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 ## Architecture Notes
 - **Procesos documentados**: `docs/PROCESOS.md` describe el flujo completo de auth, lotes (alta, edición, anulación, borrado), movimientos, clientes, pedidos, reportes, panel y empleados, con validaciones, compensaciones y deuda técnica.
 - **Capturas**: `docs/CAPTURAS.md` indexa las 25 imágenes (19 de la app, 4 del repositorio y 2 de la configuración de Git), generadas con `npm run capturas` (puppeteer-core + Chrome del sistema; solo crea y borra un cliente `CAP-DEMO` y un empleado `cap-demo@controlpan.com`). La galería completa también está anexada en `docs/PROCESOS.md` (Anexo A).
-- **Repositorio**: <https://github.com/marroquinandres26/control-del-pan> (rama `main`).
+- **Repositorio**: <https://github.com/marroquinandres26/control-del-pan> (rama `main`). El flujo de trabajo (ramas, convenciones de commits y regla de documentar cada cambio en Git + `CHANGELOG.md`) está en `docs/GIT.md`.
 - **CommonJS** (`"type": "commonjs"` in package.json) — use `require`, not `import`
 - **Express 5** — `app.use(express.json())` built-in body parser
 - **Supabase client** singleton at module level
@@ -214,4 +214,4 @@ curl -b cookies.txt -X PATCH http://localhost:3000/api/pedidos/1/estado \
 ```
 
 ## Changelog
-See `CHANGELOG.md` for versioned history (v0.1.0 → v0.1.25) and pending checklist.
+See `CHANGELOG.md` for versioned history (v0.1.0 → v0.1.26) and pending checklist.

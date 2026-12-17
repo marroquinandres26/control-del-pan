@@ -835,6 +835,21 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 
 ---
 
+## [v0.1.26] — 2026-12-16 — Índice de documentación y guía de Git
+
+### [Agregado]
+- **`docs/GIT.md`** registrada en `CHANGELOG.md` y enlazada desde `public/README.md`, `AGENTS.md` y `docs/PROCESOS.md`: describe la rama `main`, ramas de trabajo, convenciones de commits, la regla de documentar cada cambio en Git y en `CHANGELOG.md`, comandos clave y el repositorio remoto.
+
+### [Modificado]
+- **`public/README.md`** — añade `docs/GIT.md` a la lista de documentación.
+- **`AGENTS.md`** — menciona `docs/GIT.md` en las notas de arquitectura.
+- **`docs/PROCESOS.md` §14** — añade las versiones v0.1.24 (diálogo Nuevo producto), v0.1.25 (pendientes, hoja de ruta y estado actual) y v0.1.26 (guía de Git) a la relación con el historial.
+
+### [Validación realizada]
+- Cambio solo de documentación; `git status` limpio tras el commit y sincronizado con `origin/main`.
+
+---
+
 ### [Estado del sistema]
 - Autenticación con sesión, guard de páginas y `requireAuth` en toda la API.
 - Catálogo de productos con alta, edición y eliminación segura (bloqueada si tiene lotes o pedidos).

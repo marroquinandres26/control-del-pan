@@ -911,6 +911,11 @@ Cada proceso descrito aquí corresponde a una versión del `CHANGELOG.md`:
 | Gestión de lotes (editar, anular, eliminar) y capturas de pantalla | v0.1.21 |
 | Gestión de empleados (editar, clave, activar/desactivar, eliminar) | v0.1.22 |
 | Flujo de estados del pedido (alistamiento, salida, entregado, cancelado) | v0.1.23 |
+| Diálogo "Nuevo producto" en el panel | v0.1.24 |
+| Pendientes, deuda técnica, hoja de ruta y estado actual | v0.1.25 |
+| Flujo de trabajo de Git y convenciones de commits (`docs/GIT.md`) | v0.1.26 |
+
+La guía de ramas, commits y publicación está en `docs/GIT.md`.
 
 ---
 
