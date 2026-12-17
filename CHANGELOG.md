@@ -757,21 +757,57 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 
 ---
 
+## [v0.1.23] — 2026-12-16 — Flujo de estados del pedido (alistamiento y salida)
+
+### [Agregado]
+- **Flujo de fases del pedido** — `pendiente → alistamiento → salida → entregado`; `cancelado` disponible desde cualquier estado no final:
+  - `PATCH /api/pedidos/:id/estado` valida las transiciones con el mapa `TRANSICIONES` del servidor (`400` sin `estado`, `404` si no existe, `409` transición no permitida o estado final).
+  - El inventario se descuenta al crear el pedido; avanzar de fase o marcar `entregado` no mueve stock. Cancelar desde `pendiente`, `alistamiento` o `salida` repone lotes y stock con `entrada` auditables (`Cancelación del pedido #<id>`).
+  - `409` con mensaje que indica las transiciones válidas desde el estado actual.
+- **Interfaz en `pedido.html`**:
+  - `estadoInfo()` reconoce `alistamiento` («En alistamiento») y `salida` («En salida»).
+  - Botones por fase en escritorio y móvil: **A alistamiento** y **Cancelar** desde `pendiente`; **A salida** y **Cancelar** desde `alistamiento`; **Entregar** y **Cancelar** desde `salida`.
+  - Los pedidos finales (`entregado`, `cancelado`) no muestran acciones de estado.
+- **Migración SQL del CHECK** — `pedido_estado_check` ampliado a los cinco estados (`pendiente`, `alistamiento`, `salida`, `entregado`, `cancelado`), aplicada en Supabase y documentada en `AGENTS.md`.
+- **Pruebas E2E (121 en total)**:
+  - Transiciones `pendiente → alistamiento → salida → entregado` y bloqueo de estados finales.
+  - Cancelación desde `pendiente`, `alistamiento` y `salida` con reposición de stock y disponible.
+  - Stock amplio de pruebas (`ajuste` a 100 en el lote temporal) para que las pruebas de pedidos sean independientes entre sí.
+  - Login con clave incorrecta usa correos desechables (no gasta intentos de la cuenta admin) y se comprueba también clave incorrecta sobre un empleado real.
+  - Aserción de conteos finales valida que los conteos no sean inválidos (`-1`) y el arranque falla claro si el login no es posible.
+
+### [Modificado]
+- **`server.js`** — `PATCH /api/pedidos/:id/estado` reescrito con `TRANSICIONES`; la cancelación conserva la compensación de entradas y stock.
+- **`public/pedido.html`** — render de estados intermedios y acciones por fase.
+- **`tests/e2e.js`** — pruebas de estados, cancelaciones, edición/borrado y aserciones relativas de inventario; 121 pruebas.
+- **Documentación** — `docs/PROCESOS.md` (§6.7 máquina de estados, §6.8 cancelación, matriz §11, §12.3 deuda, §13 prueba, §14 tabla de versiones, §15 recorrido), `AGENTS.md` (estado actual, esquema, endpoints, notas de pedidos, gotcha 8), `public/README.md`.
+
+### [Corregido]
+- **`password_hash` del admin corrupto en Supabase** (59 caracteres) — restaurado al hash semilla documentado (`Admin1234`). Se recomienda cambiarlo en producción.
+- **Datos residuales `E2E-`** de corridas interrumpidas eliminados selectivamente sin tocar el lote real `L-20261212-479` ni los productos semilla.
+
+### [Validación realizada]
+- `npm test` → **121/121 pruebas correctas**; conteos iniciales y finales iguales (3 productos, 1 lote, 1 movimiento, 0 pedidos, 0 clientes).
+- `npm run capturas` → **25 imágenes** sin dejar datos temporales.
+- `node --check` limpio en `server.js` y `tests/e2e.js`.
+
+---
+
 ### [Estado del sistema]
 - Autenticación con sesión, guard de páginas y `requireAuth` en toda la API.
 - Catálogo de productos con alta, edición y eliminación segura (bloqueada si tiene lotes o pedidos).
 - Clientes con alta, edición y eliminación (bloqueada si tienen pedidos).
 - Lotes con movimiento de entrada y disponible calculado desde movimientos, con edición (ajuste auditable), anulación con merma y borrado seguro.
 - Movimientos auditables por lote (`entrada`, `salida`, `merma`, `ajuste`).
-- Clientes y pedidos con FIFO por vencimiento, factura, entrega y cancelación con reposición.
+- Pedidos con FIFO por vencimiento, factura y flujo de estados `pendiente → alistamiento → salida → entregado`; cancelación con reposición desde cualquier fase no final.
 - Pedidos pendientes editables y eliminables con recálculo de inventario.
 - Reportes de ventas por período, producto, cliente y día, con exportación CSV de inventario, pedidos y movimientos.
 - Login con límite de 3 intentos fallidos (bloqueo de 15 min) y sesión de 1 h por inactividad.
 - Panel con KPIs, alertas de vencimiento, estado por producto y aviso de desfase.
-- Empleados con contraseña cifrada y gestión de cuentas (editar, cambiar contraseña, activar/desactivar, eliminar con historial protegido).
-- Suite E2E de **113 pruebas** ejecutable con `npm test`, con datos temporales y limpieza automática.
+- Empleados con contraseña cifrada y gestión de cuentas (editar, cambiar contraseña, activar/desactivar, eliminar con historial protegido); columna `empleado.activo` creada en Supabase.
+- Suite E2E de **121 pruebas** ejecutable con `npm test`, con datos temporales y limpieza automática.
 - Capturas de pantalla de los procedimientos en `docs/img/procedimientos/` (índice en `docs/CAPTURAS.md`).
-- Inventario reiniciado: 0 lotes y 0 movimientos. Catálogo: 3 productos a 7200 COP con stock 0.
+- Inventario con 1 lote real (`L-20261212-479`, 10 und) y su movimiento de entrada; 0 pedidos y 0 clientes.
 
 ### [Pendiente] — Prioridad alta
 - [ ] Pruebas unitarias con Jest + Supertest para las rutas (la suite E2E ya cubre el flujo completo contra la base real).

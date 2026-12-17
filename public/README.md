@@ -18,7 +18,7 @@ Las páginas de `public/` no funcionan abriéndolas como archivo: necesitan el s
 | `inventario.html` | Ver KPIs, alertas de vencimiento y lotes; buscar y filtrar productos; **crear producto**; **editar nombre, precio y descripción**; **eliminar productos sin lotes ni pedidos**; consultar el estado por vencimiento de cada producto |
 | `lote.html` | Registrar un lote de producción (genera la entrada y suma stock) y **gestionar los lotes**: editar datos y unidades, **anular** con merma auditada o **eliminar** los que nunca se usaron |
 | `movimiento.html` | Registrar entradas, salidas, mermas y ajustes por lote, y revisar el historial |
-| `pedido.html` | Registrar clientes (crear, editar y eliminar), armar pedidos de varias líneas, ver el resumen en vivo, **editar o eliminar pedidos pendientes**, entregar o cancelar |
+| `pedido.html` | Registrar clientes (crear, editar y eliminar), armar pedidos de varias líneas, ver el resumen en vivo, **editar o eliminar pedidos pendientes** y avanzar el pedido por sus fases: **Pendiente → Alistamiento → Salida → Entregado** (cancelar desde cualquier fase no final repone inventario) |
 | `reportes.html` | Ver ventas por período, consumo por producto y ventas por cliente y por día; **descargar CSV** de inventario, pedidos y movimientos |
 | `empleado.html` | Registrar empleados con contraseña cifrada y **gestionar las cuentas**: editar datos, cambiar contraseña, activar/desactivar el acceso y eliminar las que no tengan historial |
 
@@ -38,7 +38,7 @@ Con el servidor arriba, desde la raíz del proyecto:
 npm test
 ```
 
-Ejecuta 113 pruebas de extremo a extremo (sesión, catálogo, lotes con edición/anulación/borrado, movimientos, clientes, pedidos, reportes, CSV y empleados con su gestión), crea datos temporales `E2E-<timestamp>` y los elimina al terminar.
+Ejecuta 121 pruebas de extremo a extremo (sesión, catálogo, lotes con edición/anulación/borrado, movimientos, clientes, pedidos y flujo de estados, reportes, CSV y empleados con su gestión), crea datos temporales `E2E-<timestamp>` y los elimina al terminar.
 
 ## Publicación
 La maqueta estática original se publicó en GitHub Pages, pero esta versión con API y sesión requiere un servidor Node (por ejemplo Render, Railway o un VPS) y las variables de entorno configuradas allí.

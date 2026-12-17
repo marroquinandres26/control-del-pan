@@ -2049,17 +2049,25 @@ app.delete("/api/pedidos/:id", requireAuth, async (req, res) => {
 });
 
 /**
- * Cambiar el estado de un pedido pendiente.
- * - entregado: solo cambia el estado (el inventario ya se descontó al crear).
- * - cancelado: repone el inventario de los lotes usados y devuelve el stock.
+ * Cambiar el estado de un pedido.
+ * Flujo: pendiente → alistamiento → salida → entregado
+ * cancelado: disponible desde pendiente, alistamiento o salida (repone inventario).
  */
 app.patch("/api/pedidos/:id/estado", requireAuth, async (req, res) => {
-  const ESTADOS = ["entregado", "cancelado"];
+  // Estados y transiciones permitidas
+  const TRANSICIONES = {
+    pendiente: ["alistamiento", "cancelado"],
+    alistamiento: ["salida", "cancelado"],
+    salida: ["entregado", "cancelado"],
+    entregado: [],          // estado final
+    cancelado: []           // estado final
+  };
+
   const { id } = req.params;
   const { estado } = req.body;
 
-  if (!ESTADOS.includes(estado)) {
-    return res.status(400).json({ mensaje: "Estado inválido. Use entregado o cancelado." });
+  if (!estado) {
+    return res.status(400).json({ mensaje: "Indique el nuevo estado." });
   }
 
   const entradasCreadas = [];
@@ -2075,10 +2083,15 @@ app.patch("/api/pedidos/:id/estado", requireAuth, async (req, res) => {
     if (!pedido) {
       return res.status(404).json({ mensaje: "Pedido no encontrado." });
     }
-    if (pedido.estado !== "pendiente") {
-      return res.status(409).json({ mensaje: `El pedido ya está ${pedido.estado}; no se puede cambiar.` });
+
+    const actual = pedido.estado;
+    if (!TRANSICIONES[actual]?.includes(estado)) {
+      return res.status(409).json({
+        mensaje: `No se puede cambiar de "${actual}" a "${estado}". Transiciones válidas: ${TRANSICIONES[actual]?.join(", ") || "ninguna"}`
+      });
     }
 
+    // Si se cancela, reponer inventario (desde cualquier estado no final)
     if (estado === "cancelado") {
       const prefijo = `Pedido #${pedido.id_pedido} · `;
       const { data: salidas, error: errSal } = await supabase

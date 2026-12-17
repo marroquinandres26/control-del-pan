@@ -150,6 +150,8 @@
   function estadoInfo(e){
     if(e === 'entregado') return { texto: 'Entregado', clase: 'badge ok' };
     if(e === 'cancelado') return { texto: 'Cancelado', clase: 'badge warn' };
+    if(e === 'salida') return { texto: 'En salida', clase: 'badge ok' };
+    if(e === 'alistamiento') return { texto: 'En alistamiento', clase: 'badge' };
     return { texto: 'Pendiente', clase: 'badge' };
   }
 
@@ -840,9 +842,19 @@
         if(p.estado === 'pendiente'){
           acciones = '<div class="acciones-pedido">' +
             '<button class="btn sec" type="button" data-editar-pedido="' + p.id_pedido + '">Editar</button>' +
-            '<button class="btn sec" type="button" data-id="' + p.id_pedido + '" data-estado="entregado">Entregado</button>' +
+            '<button class="btn sec" type="button" data-id="' + p.id_pedido + '" data-estado="alistamiento">A alistamiento</button>' +
             '<button class="btn sec" type="button" data-id="' + p.id_pedido + '" data-estado="cancelado">Cancelar</button>' +
             '<button class="btn danger" type="button" data-eliminar-pedido="' + p.id_pedido + '">Eliminar</button>' +
+            '</div>';
+        } else if(p.estado === 'alistamiento'){
+          acciones = '<div class="acciones-pedido">' +
+            '<button class="btn sec" type="button" data-id="' + p.id_pedido + '" data-estado="salida">A salida</button>' +
+            '<button class="btn sec" type="button" data-id="' + p.id_pedido + '" data-estado="cancelado">Cancelar</button>' +
+            '</div>';
+        } else if(p.estado === 'salida'){
+          acciones = '<div class="acciones-pedido">' +
+            '<button class="btn sec" type="button" data-id="' + p.id_pedido + '" data-estado="entregado">Entregar</button>' +
+            '<button class="btn sec" type="button" data-id="' + p.id_pedido + '" data-estado="cancelado">Cancelar</button>' +
             '</div>';
         } else {
           acciones = '<span class="hint">—</span>';

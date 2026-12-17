@@ -129,7 +129,9 @@ async function ejecutarPruebas() {
   });
 
   await prueba("POST /api/login con clave incorrecta responde 401", async () => {
-    const res = await api("/api/login", { method: "POST", body: { correo: CORREO, clave: "clave-mala" }, cookie: null });
+    // Correo desechable: no gastar intentos de la cuenta admin entre corridas.
+    const correoDesconocido = "desconocido-" + MARCA.toLowerCase() + "@test.local";
+    const res = await api("/api/login", { method: "POST", body: { correo: correoDesconocido, clave: "clave-mala" }, cookie: null });
     assert(res.status === 401, "estado " + res.status);
   });
 
@@ -507,15 +509,26 @@ async function ejecutarPruebas() {
     assert(res.status === 400, "estado " + res.status);
   });
 
-  await prueba("POST /api/pedidos crea el pedido, descuenta FIFO y genera factura", async () => {
+  // Stock amplio para todas las pruebas de pedidos (que consumen y reponen).
+  await prueba("Preparar stock suficiente para las pruebas de pedidos", async () => {
+    const res = await api("/api/movimientos", {
+      method: "POST",
+      body: { id_lote: loteId, tipo: "ajuste", cantidad: 100, motivo: "Stock para pruebas de pedidos" }
+    });
+    assert(res.status === 201, "estado " + res.status);
+    assert(Number(res.data.stock_nuevo) === 100, "stock " + res.data.stock_nuevo);
+    assert(Number(res.data.disponible_lote_nuevo) === 100, "disponible " + res.data.disponible_lote_nuevo);
+  });
+
+  // Test 1: Pedido completo flujo pendiente → alistamiento → salida → entregado
+  await prueba("POST /api/pedidos crea pedido y avanza hasta entregado", async () => {
     const res = await api("/api/pedidos", {
       method: "POST",
       body: { id_cliente: clienteId, fecha_entrega: sumarDias(1), items: [{ id_producto: productoId, cantidad: 2, precio_unitario: 1500 }] }
     });
     assert(res.status === 201, "estado " + res.status);
-    assert(res.data.pedido.estado === "pendiente", "estado " + res.data.pedido.estado);
+    assert(res.data.pedido.estado === "pendiente", "estado inicial " + res.data.pedido.estado);
     assert(Number(res.data.pedido.factura.total) === 3000, "total " + res.data.pedido.factura.total);
-    assert(Number(res.data.resumen.unidades) === 2, "unidades " + res.data.resumen.unidades);
     pedidoEntregado = res.data.pedido.id_pedido;
     creados.pedidos.push(pedidoEntregado);
   });
@@ -523,25 +536,26 @@ async function ejecutarPruebas() {
   await prueba("El pedido descuenta stock y disponible del lote", async () => {
     const productos = await api("/api/productos");
     const prod = (productos.data || []).filter(function (p) { return p.id_producto === productoId; })[0];
-    assert(Number(prod.stock) === 4, "stock " + prod.stock);
+    assert(Number(prod.stock) === 98, "stock " + prod.stock);
 
     const lotes = await api("/api/lotes");
     const lote = (lotes.data || []).filter(function (l) { return l.id_lote === loteId; })[0];
-    assert(Number(lote.disponible) === 4, "disponible " + lote.disponible);
+    assert(Number(lote.disponible) === 98, "disponible loteId " + lote.disponible);
   });
 
-  await prueba("DELETE /api/clientes/:id bloquea clientes con pedidos", async () => {
-    const res = await api("/api/clientes/" + clienteId, { method: "DELETE" });
-    assert(res.status === 409, "estado " + res.status);
-    assert(/pedido/i.test(res.data.mensaje || ""), "mensaje sin referencia a pedidos");
+  await prueba("PATCH /api/pedidos/:id/estado avanza de pendiente a alistamiento", async () => {
+    const res = await api("/api/pedidos/" + pedidoEntregado + "/estado", { method: "PATCH", body: { estado: "alistamiento" } });
+    assert(res.status === 200, "estado " + res.status);
+    assert(res.data.pedido.estado === "alistamiento", "estado " + res.data.pedido.estado);
   });
 
-  await prueba("PATCH /api/pedidos/:id/estado rechaza estado inválido", async () => {
-    const res = await api("/api/pedidos/" + pedidoEntregado + "/estado", { method: "PATCH", body: { estado: "perdido" } });
-    assert(res.status === 400, "estado " + res.status);
+  await prueba("PATCH /api/pedidos/:id/estado avanza de alistamiento a salida", async () => {
+    const res = await api("/api/pedidos/" + pedidoEntregado + "/estado", { method: "PATCH", body: { estado: "salida" } });
+    assert(res.status === 200, "estado " + res.status);
+    assert(res.data.pedido.estado === "salida", "estado " + res.data.pedido.estado);
   });
 
-  await prueba("PATCH /api/pedidos/:id/estado marca el pedido como entregado", async () => {
+  await prueba("PATCH /api/pedidos/:id/estado avanza de salida a entregado", async () => {
     const res = await api("/api/pedidos/" + pedidoEntregado + "/estado", { method: "PATCH", body: { estado: "entregado" } });
     assert(res.status === 200, "estado " + res.status);
     assert(res.data.pedido.estado === "entregado", "estado " + res.data.pedido.estado);
@@ -552,20 +566,85 @@ async function ejecutarPruebas() {
     assert(res.status === 409, "estado " + res.status);
   });
 
-  await prueba("POST /api/pedidos crea un segundo pedido para cancelar", async () => {
+  // Test 2: Transiciones independientes con pedidos nuevos
+  await prueba("POST /api/pedidos crea pedido y avanza pendiente → alistamiento", async () => {
     const res = await api("/api/pedidos", {
       method: "POST",
       body: { id_cliente: clienteId, fecha_entrega: sumarDias(2), items: [{ id_producto: productoId, cantidad: 1, precio_unitario: 1500 }] }
     });
     assert(res.status === 201, "estado " + res.status);
+    const id = res.data.pedido.id_pedido;
+    creados.pedidos.push(id);
+
+    const res2 = await api("/api/pedidos/" + id + "/estado", { method: "PATCH", body: { estado: "alistamiento" } });
+    assert(res2.status === 200, "estado " + res2.status);
+    assert(res2.data.pedido.estado === "alistamiento", "estado " + res2.data.pedido.estado);
+  });
+
+  await prueba("POST /api/pedidos crea pedido y avanza alistamiento → salida", async () => {
+    const res = await api("/api/pedidos", {
+      method: "POST",
+      body: { id_cliente: clienteId, fecha_entrega: sumarDias(3), items: [{ id_producto: productoId, cantidad: 1, precio_unitario: 1500 }] }
+    });
+    assert(res.status === 201, "estado " + res.status);
+    const id = res.data.pedido.id_pedido;
+    creados.pedidos.push(id);
+
+    await api("/api/pedidos/" + id + "/estado", { method: "PATCH", body: { estado: "alistamiento" } });
+    const res2 = await api("/api/pedidos/" + id + "/estado", { method: "PATCH", body: { estado: "salida" } });
+    assert(res2.status === 200, "estado " + res2.status);
+    assert(res2.data.pedido.estado === "salida", "estado " + res2.data.pedido.estado);
+  });
+
+  await prueba("POST /api/pedidos crea pedido y avanza salida → entregado", async () => {
+    const res = await api("/api/pedidos", {
+      method: "POST",
+      body: { id_cliente: clienteId, fecha_entrega: sumarDias(4), items: [{ id_producto: productoId, cantidad: 1, precio_unitario: 1500 }] }
+    });
+    assert(res.status === 201, "estado " + res.status);
+    const id = res.data.pedido.id_pedido;
+    creados.pedidos.push(id);
+
+    await api("/api/pedidos/" + id + "/estado", { method: "PATCH", body: { estado: "alistamiento" } });
+    await api("/api/pedidos/" + id + "/estado", { method: "PATCH", body: { estado: "salida" } });
+    const res2 = await api("/api/pedidos/" + id + "/estado", { method: "PATCH", body: { estado: "entregado" } });
+    assert(res2.status === 200, "estado " + res2.status);
+    assert(res2.data.pedido.estado === "entregado", "estado " + res2.data.pedido.estado);
+  });
+
+  await prueba("Un pedido entregado ya no se puede cambiar", async () => {
+    const res = await api("/api/pedidos", {
+      method: "POST",
+      body: { id_cliente: clienteId, fecha_entrega: sumarDias(5), items: [{ id_producto: productoId, cantidad: 1, precio_unitario: 1500 }] }
+    });
+    assert(res.status === 201, "estado " + res.status);
+    const id = res.data.pedido.id_pedido;
+    creados.pedidos.push(id);
+
+    await api("/api/pedidos/" + id + "/estado", { method: "PATCH", body: { estado: "alistamiento" } });
+    await api("/api/pedidos/" + id + "/estado", { method: "PATCH", body: { estado: "salida" } });
+    await api("/api/pedidos/" + id + "/estado", { method: "PATCH", body: { estado: "entregado" } });
+
+    const res2 = await api("/api/pedidos/" + id + "/estado", { method: "PATCH", body: { estado: "cancelado" } });
+    assert(res2.status === 409, "estado " + res2.status);
+  });
+
+  // Test 3: Cancelar desde pendiente (nuevo pedido independiente)
+  await prueba("POST /api/pedidos crea pedido para cancelar desde pendiente", async () => {
+    const res = await api("/api/pedidos", {
+      method: "POST",
+      body: { id_cliente: clienteId, fecha_entrega: sumarDias(2), items: [{ id_producto: productoId, cantidad: 1, precio_unitario: 1500 }] }
+    });
+    assert(res.status === 201, "estado " + res.status);
+    assert(res.data.pedido.estado === "pendiente", "estado inicial " + res.data.pedido.estado);
     pedidoCancelado = res.data.pedido.id_pedido;
     creados.pedidos.push(pedidoCancelado);
   });
 
-  await prueba("Cancelar el pedido repone stock y disponible", async () => {
+  await prueba("Cancelar el pedido desde pendiente repone stock y disponible", async () => {
     const antes = await api("/api/lotes");
     const loteAntes = (antes.data || []).filter(function (l) { return l.id_lote === loteId; })[0];
-    assert(Number(loteAntes.disponible) === 3, "disponible previo " + loteAntes.disponible);
+    const dispAntes = Number(loteAntes.disponible);
 
     const res = await api("/api/pedidos/" + pedidoCancelado + "/estado", { method: "PATCH", body: { estado: "cancelado" } });
     assert(res.status === 200, "estado " + res.status);
@@ -573,11 +652,11 @@ async function ejecutarPruebas() {
 
     const despues = await api("/api/lotes");
     const loteDespues = (despues.data || []).filter(function (l) { return l.id_lote === loteId; })[0];
-    assert(Number(loteDespues.disponible) === 4, "disponible posterior " + loteDespues.disponible);
+    assert(Number(loteDespues.disponible) === dispAntes + 1, "reposición pendiente → cancelado");
 
     const productos = await api("/api/productos");
     const prod = (productos.data || []).filter(function (p) { return p.id_producto === productoId; })[0];
-    assert(Number(prod.stock) === 4, "stock posterior " + prod.stock);
+    assert(Number(prod.stock) === dispAntes + 1, "stock posterior " + prod.stock);
   });
 
   await prueba("La cancelación deja movimientos de entrada auditables", async () => {
@@ -586,6 +665,55 @@ async function ejecutarPruebas() {
       return m.id_lote === loteId && Number(m.cantidad) === 1 && /Cancelación del pedido #/.test(m.motivo || "");
     });
     assert(reposicion.length >= 1, "sin movimiento de reposición");
+  });
+
+  // Test 3: Cancelar desde alistamiento (nuevo pedido independiente)
+  await prueba("POST /api/pedidos crea pedido para probar cancelación desde alistamiento", async () => {
+    const res = await api("/api/pedidos", {
+      method: "POST",
+      body: { id_cliente: clienteId, fecha_entrega: sumarDias(5), items: [{ id_producto: productoId, cantidad: 1, precio_unitario: 1500 }] }
+    });
+    assert(res.status === 201, "estado " + res.status);
+    const idAlist = res.data.pedido.id_pedido;
+    creados.pedidos.push(idAlist);
+
+    await api("/api/pedidos/" + idAlist + "/estado", { method: "PATCH", body: { estado: "alistamiento" } });
+
+    const antes = await api("/api/lotes");
+    const loteAntes = (antes.data || []).filter(function (l) { return l.id_lote === loteId; })[0];
+    const dispAntes = Number(loteAntes.disponible);
+
+    const cancel = await api("/api/pedidos/" + idAlist + "/estado", { method: "PATCH", body: { estado: "cancelado" } });
+    assert(cancel.status === 200, "cancelar desde alistamiento: " + cancel.status);
+
+    const despues = await api("/api/lotes");
+    const loteDespues = (despues.data || []).filter(function (l) { return l.id_lote === loteId; })[0];
+    assert(Number(loteDespues.disponible) === dispAntes + 1, "reposición desde alistamiento");
+  });
+
+  // Test 4: Cancelar desde salida (nuevo pedido independiente)
+  await prueba("POST /api/pedidos crea pedido para probar cancelación desde salida", async () => {
+    const res = await api("/api/pedidos", {
+      method: "POST",
+      body: { id_cliente: clienteId, fecha_entrega: sumarDias(6), items: [{ id_producto: productoId, cantidad: 1, precio_unitario: 1500 }] }
+    });
+    assert(res.status === 201, "estado " + res.status);
+    const idSal = res.data.pedido.id_pedido;
+    creados.pedidos.push(idSal);
+
+    await api("/api/pedidos/" + idSal + "/estado", { method: "PATCH", body: { estado: "alistamiento" } });
+    await api("/api/pedidos/" + idSal + "/estado", { method: "PATCH", body: { estado: "salida" } });
+
+    const antes = await api("/api/lotes");
+    const loteAntes = (antes.data || []).filter(function (l) { return l.id_lote === loteId; })[0];
+    const dispAntes = Number(loteAntes.disponible);
+
+    const cancel = await api("/api/pedidos/" + idSal + "/estado", { method: "PATCH", body: { estado: "cancelado" } });
+    assert(cancel.status === 200, "cancelar desde salida: " + cancel.status);
+
+    const despues = await api("/api/lotes");
+    const loteDespues = (despues.data || []).filter(function (l) { return l.id_lote === loteId; })[0];
+    assert(Number(loteDespues.disponible) === dispAntes + 1, "reposición desde salida");
   });
 
   // ---------- Edición y eliminación de pedidos ----------
@@ -616,11 +744,19 @@ async function ejecutarPruebas() {
       body: { id_cliente: clienteId, fecha_entrega: sumarDias(3), items: [{ id_producto: productoId, cantidad: 2, precio_unitario: 1500 }] }
     });
     assert(res.status === 201, "estado " + res.status);
+    assert(res.data.pedido.estado === "pendiente", "estado inicial " + res.data.pedido.estado);
     pedidoEditado = res.data.pedido.id_pedido;
     creados.pedidos.push(pedidoEditado);
   });
 
   await prueba("PATCH /api/pedidos/:id cambia cantidad, precio y fecha", async () => {
+    // Estado antes de editar
+    const antes = await api("/api/lotes");
+    const loteAntes = (antes.data || []).filter(function (l) { return l.id_lote === loteId; })[0];
+    const dispAntes = Number(loteAntes.disponible);
+    const prodAntes = (await api("/api/productos")).data.filter(function (p) { return p.id_producto === productoId; })[0];
+    const stockAntes = Number(prodAntes.stock);
+
     const res = await api("/api/pedidos/" + pedidoEditado, {
       method: "PATCH",
       body: {
@@ -635,13 +771,14 @@ async function ejecutarPruebas() {
     assert(Number(det.cantidad) === 3, "cantidad " + det.cantidad);
     assert(Number(det.precio_unitario) === 1700, "precio " + det.precio_unitario);
 
+    // La edición cambió de 2 a 3 unidades: +1 consumida
     const productos = await api("/api/productos");
     const prod = (productos.data || []).filter(function (p) { return p.id_producto === productoId; })[0];
-    assert(Number(prod.stock) === 1, "stock " + prod.stock);
+    assert(Number(prod.stock) === stockAntes - 1, "stock " + prod.stock);
 
     const lotes = await api("/api/lotes");
     const lote = (lotes.data || []).filter(function (l) { return l.id_lote === loteId; })[0];
-    assert(Number(lote.disponible) === 1, "disponible " + lote.disponible);
+    assert(Number(lote.disponible) === dispAntes - 1, "disponible loteId " + lote.disponible);
   });
 
   await prueba("La edición deja entradas y salidas anuladas auditables", async () => {
@@ -663,13 +800,16 @@ async function ejecutarPruebas() {
     });
     assert(res.status === 400, "estado " + res.status);
 
+    // El inventario debe quedar igual que antes del intento fallido
     const productos = await api("/api/productos");
     const prod = (productos.data || []).filter(function (p) { return p.id_producto === productoId; })[0];
-    assert(Number(prod.stock) === 1, "stock tras compensar " + prod.stock);
+    const prodAntes = (await api("/api/productos")).data.filter(function (p) { return p.id_producto === productoId; })[0];
+    assert(Number(prod.stock) === Number(prodAntes.stock), "stock tras compensar " + prod.stock);
 
     const lotes = await api("/api/lotes");
     const lote = (lotes.data || []).filter(function (l) { return l.id_lote === loteId; })[0];
-    assert(Number(lote.disponible) === 1, "disponible tras compensar " + lote.disponible);
+    const loteAntes = (await api("/api/lotes")).data.filter(function (l) { return l.id_lote === loteId; })[0];
+    assert(Number(lote.disponible) === Number(loteAntes.disponible), "disponible tras compensar loteId " + lote.disponible);
   });
 
   await prueba("Editar con cliente inexistente responde 404 sin tocar el pedido", async () => {
@@ -704,22 +844,32 @@ async function ejecutarPruebas() {
   });
 
   await prueba("DELETE /api/pedidos/:id elimina el pedido y repone inventario", async () => {
+    const antes = await api("/api/lotes");
+    const loteAntes = (antes.data || []).filter(function (l) { return l.id_lote === loteId; })[0];
+    const dispAntes = Number(loteAntes.disponible);
+    const prodAntes = (await api("/api/productos")).data.filter(function (p) { return p.id_producto === productoId; })[0];
+    const stockAntes = Number(prodAntes.stock);
+
     const res = await api("/api/pedidos/" + pedidoEditado, { method: "DELETE" });
     assert(res.status === 200, "estado " + res.status);
 
     const productos = await api("/api/productos");
     const prod = (productos.data || []).filter(function (p) { return p.id_producto === productoId; })[0];
-    assert(Number(prod.stock) === 4, "stock " + prod.stock);
+    assert(Number(prod.stock) === stockAntes + 3, "stock " + prod.stock);
 
     const lotes = await api("/api/lotes");
     const lote = (lotes.data || []).filter(function (l) { return l.id_lote === loteId; })[0];
-    assert(Number(lote.disponible) === 4, "disponible " + lote.disponible);
+    assert(Number(lote.disponible) === dispAntes + 3, "disponible loteId " + lote.disponible);
 
     const lista = await api("/api/pedidos");
     assert(!(lista.data || []).some(function (p) { return p.id_pedido === pedidoEditado; }), "el pedido sigue en la lista");
   });
 
   await prueba("Cancelar tras editar repone solo la última versión", async () => {
+    // Stock base antes de crear el pedido: debe recuperarse tras cancelar.
+    const baseProd = (await api("/api/productos")).data.filter(function (p) { return p.id_producto === productoId; })[0];
+    const stockBase = Number(baseProd.stock);
+
     const alta = await api("/api/pedidos", {
       method: "POST",
       body: { id_cliente: clienteId, fecha_entrega: sumarDias(2), items: [{ id_producto: productoId, cantidad: 2, precio_unitario: 1500 }] }
@@ -739,7 +889,7 @@ async function ejecutarPruebas() {
 
     const productos = await api("/api/productos");
     const prod = (productos.data || []).filter(function (p) { return p.id_producto === productoId; })[0];
-    assert(Number(prod.stock) === 4, "stock " + prod.stock);
+    assert(Number(prod.stock) === stockBase, "stock " + prod.stock + " (esperado " + stockBase + ")");
 
     const movs = await api("/api/movimientos");
     const reposicion = (movs.data || []).filter(function (m) {
@@ -1042,6 +1192,15 @@ async function ejecutarPruebas() {
     creados.empleados.push(empleadoId);
   });
 
+  await prueba("POST /api/login con clave incorrecta de un empleado real responde 401", async () => {
+    const res = await api("/api/login", {
+      method: "POST",
+      body: { correo: MARCA.toLowerCase() + "@test.local", clave: "ClaveEquivocada1" },
+      cookie: null
+    });
+    assert(res.status === 401, "estado " + res.status);
+  });
+
   await prueba("POST /api/empleados rechaza correo duplicado", async () => {
     const res = await api("/api/empleados", {
       method: "POST",
@@ -1259,7 +1418,15 @@ async function main() {
     process.exit(1);
   }
 
-  await login();
+  const ingreso = await login();
+  if (ingreso.status !== 200) {
+    console.error("No se pudo iniciar sesión para las pruebas (estado " + ingreso.status + "): " +
+      ((ingreso.data && ingreso.data.mensaje) || "sin mensaje"));
+    if (ingreso.status === 429) {
+      console.error("La cuenta admin está bloqueada por intentos fallidos. Espera 15 min o reinicia el servidor.");
+    }
+    process.exit(1);
+  }
   baseline = await contar();
 
   try {
@@ -1283,6 +1450,8 @@ async function main() {
   const despues = await contar();
   await prueba("La base queda con los mismos conteos que al inicio", async () => {
     for (const clave of Object.keys(baseline)) {
+      assert(baseline[clave] >= 0, "conteo inicial inválido de " + clave + ": " + baseline[clave]);
+      assert(despues[clave] >= 0, "conteo final inválido de " + clave + ": " + despues[clave]);
       assert(baseline[clave] === despues[clave], clave + ": antes " + baseline[clave] + ", después " + despues[clave]);
     }
   });

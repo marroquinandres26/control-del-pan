@@ -388,18 +388,25 @@ Los lotes vencidos **no** se ofrecen, aunque tengan unidades.
 ### 6.7 Máquina de estados
 
 ```
-pendiente ──> entregado
-          └─> cancelado
+pendiente ──> alistamiento ──> salida ──> entregado
+    │              │              │
+    └──────────────┴──────────────┴──> cancelado
 ```
 
-- Solo un pedido `pendiente` puede cambiar de estado.
-- `entregado`: solo cambia el estado; el inventario ya se descontó al crear.
-- `cancelado`: repone el inventario.
-- Un estado final no se reabre (`409`).
+- `PATCH /api/pedidos/:id/estado` con `{estado}` aplica el mapa `TRANSICIONES`:
+  - `pendiente → alistamiento | cancelado`
+  - `alistamiento → salida | cancelado`
+  - `salida → entregado | cancelado`
+  - `entregado` y `cancelado` son finales: cualquier intento responde `409`.
+- `400` si falta `estado`; `404` si el pedido no existe.
+- El inventario se descuenta al **crear** el pedido (`pendiente`); avanzar de fase o `entregado` no mueve stock.
+- `cancelado` repone inventario desde cualquier estado no final.
+- La columna `pedido.estado` admite los 5 valores en su CHECK (`pedido_estado_check`).
+- En `pedido.html` cada pedido muestra su fase (Pendiente, En alistamiento, En salida, Entregado, Cancelado) y los botones disponibles según la fase: **A alistamiento**, **A salida**, **Entregar** o **Cancelar**.
 
 ### 6.8 Cancelación
 
-1. Se valida que el pedido exista y esté `pendiente`.
+1. Se valida que el pedido exista y que la transición a `cancelado` esté permitida (`pendiente`, `alistamiento` o `salida`; un pedido final responde `409`).
 2. Se buscan los movimientos `salida` cuyo motivo empiece por `Pedido #<id> · `.
 3. Se agrupan las cantidades por producto.
 4. Se insertan movimientos `entrada` con motivo `Cancelación del pedido #<id>` en los mismos lotes.
@@ -697,7 +704,7 @@ ALTER TABLE empleado ADD COLUMN IF NOT EXISTS activo BOOLEAN NOT NULL DEFAULT TR
 | POST | `/api/pedidos` | Sí | `{id_cliente, fecha_entrega, items[]}` | `201` |
 | PATCH | `/api/pedidos/:id` | Sí | `{id_cliente, fecha_entrega, items[]}` | `200`; `404` si no existe; `409` si no está pendiente |
 | DELETE | `/api/pedidos/:id` | Sí | — | `200`; `404` si no existe; `409` si no está pendiente |
-| PATCH | `/api/pedidos/:id/estado` | Sí | `{estado}` | `200` |
+| PATCH | `/api/pedidos/:id/estado` | Sí | `{estado}` | `200`; `400` sin estado; `404`; `409` transición no permitida o estado final |
 | GET | `/api/reportes` | Sí | — (query `desde`, `hasta`) | `200`; `400` con fechas inválidas |
 | GET | `/api/exportar/inventario.csv` | Sí | — | `200` CSV descargable |
 | GET | `/api/exportar/pedidos.csv` | Sí | — (query `desde`, `hasta`) | `200` CSV; `400` con fechas inválidas |
@@ -713,7 +720,7 @@ ALTER TABLE empleado ADD COLUMN IF NOT EXISTS activo BOOLEAN NOT NULL DEFAULT TR
 
 ## 12. Datos actuales y deuda técnica
 
-### 12.1 Estado observado (2026-12-14)
+### 12.1 Estado observado (2026-12-16)
 
 | Dato | Valor |
 |---|---|
@@ -737,12 +744,12 @@ El desfase anterior (`stock: 47` vs. lotes `0`) se cerró al vaciar lotes y movi
 
 | Tema | Detalle |
 |---|---|
-| Pruebas automatizadas | No hay Jest + Supertest (la suite E2E cubre 113 casos) |
+| Pruebas automatizadas | No hay Jest + Supertest (la suite E2E cubre 121 casos) |
 | Bloqueo de login | En memoria del proceso: se reinicia con el servidor |
 | Endpoint legado | `PATCH /api/productos/:id/stock` no genera movimiento |
 | Reportes | Se agregan en memoria sobre todos los pedidos del período; sin paginación |
 | CSRF | No hay token anti-CSRF (cookie `sameSite=lax`) |
-| Activación de empleados | Requiere ejecutar el `ALTER TABLE empleado ADD COLUMN activo …` en Supabase; sin la columna, el cambio de estado responde `409` |
+| CHECK de estados del pedido | `pedido_estado_check` debe incluir `alistamiento` y `salida`; sin la migración, avanzar de fase responde `500` |
 
 ---
 
@@ -751,7 +758,7 @@ El desfase anterior (`stock: 47` vs. lotes `0`) se cerró al vaciar lotes y movi
 Pruebas automatizadas de extremo a extremo (servidor arriba):
 
 ```bash
-npm test        # 113 pruebas: sesión, catálogo, lotes (alta/edición/anulación/borrado), movimientos, clientes, pedidos, reportes, CSV y empleados (gestión incluida)
+npm test        # 121 pruebas: sesión, catálogo, lotes (alta/edición/anulación/borrado), movimientos, clientes, pedidos y estados, reportes, CSV y empleados (gestión incluida)
 ```
 
 La suite crea datos temporales `E2E-<timestamp>`, limpia la base al terminar y compara los conteos iniciales con los finales. También admite `BASE_URL`, `E2E_CORREO` y `E2E_CLAVE` como variables de entorno.
@@ -831,6 +838,8 @@ Cada proceso descrito aquí corresponde a una versión del `CHANGELOG.md`:
 | Edición/eliminación de pedidos, sesión de 1 h y bloqueo de login | v0.1.19 |
 | Reportes por período y exportación CSV | v0.1.20 |
 | Gestión de lotes (editar, anular, eliminar) y capturas de pantalla | v0.1.21 |
+| Gestión de empleados (editar, clave, activar/desactivar, eliminar) | v0.1.22 |
+| Flujo de estados del pedido (alistamiento, salida, entregado, cancelado) | v0.1.23 |
 
 ---
 
@@ -847,7 +856,7 @@ Con la base vacía, este es el orden mínimo para operar. Cada paso depende del 
 | 5 | `movimiento.html` | Entrada, salida, merma o ajuste | Historial auditable y disponible actualizado |
 | 6 | `pedido.html` → Cliente | Nombre, documento y teléfono | Cliente disponible para pedidos |
 | 7 | `pedido.html` → Pedido | Varias líneas con cantidad y precio | Descuento FIFO, detalle y factura |
-| 8 | `pedido.html` → Acciones | Entregar o cancelar | Cancelar repone lotes y stock |
+| 8 | `pedido.html` → Acciones | A alistamiento, A salida, Entregar o Cancelar | Avanza de fase; cancelar repone lotes y stock |
 | 9 | `reportes.html` | Elegir el rango y actualizar | Ventas por día, producto y cliente |
 | 10 | `reportes.html` → Descargar CSV | Inventario, pedidos o movimientos | Archivo CSV listo para Excel |
 
@@ -858,6 +867,7 @@ Reglas que conviene recordar durante el recorrido:
 - Editar un pedido pendiente repone la versión anterior y descuenta la nueva; sus salidas anteriores quedan marcadas `(anulado)`.
 - Editar un lote solo cambia sus datos; si cambias las unidades se registra un movimiento `ajuste` y el stock se corrige por la diferencia.
 - Anular un lote deja una `merma` auditada y el lote en 0; eliminarlo solo se permite si nunca se consumió.
+- Un pedido recorre `pendiente → alistamiento → salida → entregado`; `cancelado` se permite desde cualquier fase no final y repone inventario.
 - Cancelar un pedido repone inventario con movimientos `entrada` cuyo motivo es `Cancelación del pedido #<id>`.
 - Eliminar un pedido pendiente repone el inventario y lo retira del historial; los entregados y cancelados se conservan.
 - El panel compara `producto.stock` con la suma de sus lotes; si difieren, muestra una advertencia.
