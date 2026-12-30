@@ -906,6 +906,41 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 
 ---
 
+## [v0.1.28] — 2026-12-28 — Cargos dinámicos en el formulario de empleados
+
+### [Modificado]
+- **`server.js`** — agregado endpoint `GET /api/cargos` con `requireAuth` que devuelve `{ cargos: [{id_cargo, nombre}] }` desde la tabla `cargo`. Ubicado en el bloque de empleados, antes de `POST /api/empleados`.
+- **`public/empleado.html`** — el `<select id="car">` del formulario de registro ya no tiene opciones hardcodeadas (solo "Seleccione…"); se eliminó `var cargosBase` y se agregó `cargarCargos()` que consume `GET /api/cargos`. `llenarCargos` recibe nombres dinámicos y `abrirEditar` pasa `cargosDisponibles.map(...)`. La inicialización usa `Promise.all([cargarEmpleados(), cargarCargos()])`.
+
+### [Detalle técnico]
+- Los cargos ahora se cargan dinámicamente desde el servidor en lugar de estar hardcodeados en el frontend, alineando el formulario de empleados con la tabla `cargo` de Supabase.
+
+### [Validación realizada]
+- Cambio validado por el revisor sin regresiones.
+
+---
+
+## [v0.1.29] — 2026-12-28 — Protección del último administrador activo en DELETE /api/empleados/:id
+
+### [Modificado]
+- **`server.js`**, `DELETE /api/empleados/:id`: ahora se cuenta el total de administradores activos (`activosDelCargo` con `.or("activo.is.null,activo.eq.true")`), se resta 1 solo si el empleado a eliminar está activo (`emp.activo !== false`) y, si el resultado es `< 1`, se responde `409` "Debe quedar al menos un administrador activo." Antes la verificación solo aplicaba cuando el empleado a eliminar estaba activo, por lo que borrar el único administrador ya inactivo dejaba cero administradores activos sin bloqueo.
+- La protección de autodelete (no eliminarse a sí mismo, línea ~2858-2859) se mantiene sin cambios.
+
+### [Bitácora]
+| 2026-12-28 | Andres | Protección último administrador activo en DELETE /api/empleados/:id | `server.js` | ✅ Hecho |
+
+---
+
+## [v0.1.30] — 2026-12-28 — Cookie de sesión `secure` con variable `SESSION_SECURE`
+
+### [Modificado]
+- **`server.js`** — la cookie de sesión ahora activa `secure` cuando `NODE_ENV === "production"` **o** `SESSION_SECURE === "true"`, lo que permite despliegues detrás de proxy HTTPS sin cambiar `NODE_ENV` sin romper el desarrollo local en HTTP. Las demás propiedades de la cookie se mantienen: `httpOnly: true`, `sameSite: "lax"`, `rolling: true`, `maxAge: 1 hora`. Se agregó comentario explicativo encima del bloque de sesión documentando `SESSION_SECURE` y su caso de uso.
+
+### [Bitácora]
+| 2026-12-28 | Andres | Cookie de sesión `secure` con variable `SESSION_SECURE` | `server.js` | ✅ Hecho |
+
+---
+
 ## Bitácora de trabajo diario (para entrega final)
 
 | Fecha | Responsable | Actividad | Archivos afectados | Estado |
@@ -943,6 +978,9 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 | 2026-12-17 | Andres | **Respaldo documental y reinicio de datos**: tag `documentacion-2026-12-17` y ZIP de entrega; base vacía (0 productos, lotes, movimientos, pedidos, clientes y categorías), conservando admin y cargos | Supabase, Git, `docs/PROCESOS.md`, `AGENTS.md`, `CHANGELOG.md` | ✅ Hecho |
 | — | — | Columna `empleado.activo` creada en Supabase (`ALTER TABLE empleado ADD COLUMN IF NOT EXISTS activo BOOLEAN NOT NULL DEFAULT TRUE`) | Supabase | ✅ Hecho |
 | — | — | *(Pendiente)* Pruebas unitarias con Jest + Supertest | `tests/` | ⏳ Pendiente |
+| 2026-12-28 | Andres | Cargos dinámicos en empleado.html: endpoint `GET /api/cargos` en `server.js` y `<select>` de cargo sin opciones hardcodeadas | `server.js`, `public/empleado.html`, `docs/PROCESOS.md`, `AGENTS.md`, `CHANGELOG.md` | ✅ Hecho |
+| 2026-12-28 | Andres | Protección último administrador activo en DELETE /api/empleados/:id | `server.js` | ✅ Hecho |
+| 2026-12-28 | Andres | Cookie de sesión `secure` con variable `SESSION_SECURE` | `server.js` | ✅ Hecho |
 
 ---
 

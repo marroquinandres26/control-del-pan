@@ -16,7 +16,7 @@ Express + Supabase inventory system for a burger bun distributor. Serves static 
 
 ## Pending / Roadmap
 The full pending catalog is in `docs/PROCESOS.md` §12.3 and the phased roadmap in §12.4. Highlights:
-- **Before production (P0):** deploy with HTTPS, `NODE_ENV=production` and `trust proxy`; set a real `SESSION_SECRET`; change the current admin password (seed password still active); configure and test Supabase backups before loading real data. If the admin email differs from seed, pass `E2E_CORREO`/`E2E_CLAVE` to `npm test`.
+- **Before production (P0):** deploy with HTTPS, `NODE_ENV=production` and `trust proxy`; set a real `SESSION_SECRET`; use `SESSION_SECURE=true` behind an HTTPS proxy without changing `NODE_ENV`; change the current admin password (seed password still active); configure and test Supabase backups before loading real data. If the admin email differs from seed, pass `E2E_CORREO`/`E2E_CLAVE` to `npm test`.
 - **Security (P1):** role/permission checks by cargo (currently any authenticated employee can manage everything); persistent session store and login-attempt lockout (currently in-memory/MemoryStore); CSRF token; Helmet/CSP/HSTS; admin audit trail; password recovery flow.
 - **Data integrity (P2):** move multi-step order/lote/movement operations to transactional Supabase RPC functions (currently manual compensation); retire the legacy `PATCH /api/productos/:id/stock`; version SQL migrations in the repo.
 - **Product (P3):** invoice PDF/printable; report charts, period comparison and PDF export; notifications; pagination/server-side filters; category management; CSV of clients/employees.
@@ -37,6 +37,7 @@ Create `.env` in repo root (not committed — see `.gitignore`):
 SUPABASE_URL=https://<project>.supabase.co
 SUPABASE_KEY=<anon_or_service_role_key>
 SESSION_SECRET=<cadena_larga_aleatoria>   # requerido para sesiones
+SESSION_SECURE=true                       # opcional: forzar cookie secure detrás de proxy HTTPS sin NODE_ENV=production
 PORT=3000                                 # optional
 ```
 `dotenv.config()` loads this at `server.js:1` before Supabase client init.
@@ -129,16 +130,17 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 | GET | `/api/exportar/inventario.csv` | sesión | CSV of products: price, stock, valid lots and units in lots. UTF-8 BOM, `;` separator |
 | GET | `/api/exportar/pedidos.csv` | sesión | CSV of orders in the date range: cliente, documento, entrega, estado, unidades, total |
 | GET | `/api/exportar/movimientos.csv` | sesión | CSV of movements in the date range: lote, producto, motivo, empleado |
+| GET | `/api/cargos` | sesión | Returns `{ cargos: [{id_cargo, nombre}] }` from the `cargo` table |
 | GET | `/api/empleados` | sesión | List employees with cargo name; `activo` included when the column exists. Never exposes `password_hash` |
 | POST | `/api/empleados` | sesión | Create employee with bcrypt password. Body `{nombres, apellidos, cedula, fecha_nacimiento, correo, cargo|id_cargo, clave}` |
 | PATCH | `/api/empleados/:id` | sesión | Edit `{nombres?, apellidos?, cedula?, fecha_nacimiento?, correo?, cargo?|id_cargo?}`; validates lengths/email/cédula; `404`/`409` |
 | PATCH | `/api/empleados/:id/clave` | sesión | Change password `{clave}` (min. 8, bcrypt); `400`/`404` |
 | PATCH | `/api/empleados/:id/estado` | sesión | Activate/deactivate `{activo}`. `400` on self-deactivation, `409` if it would leave no active administrator or if `empleado.activo` is missing |
-| DELETE | `/api/empleados/:id` | sesión | Delete an employee with no `movimiento`/`pedido` rows. `400` on self-delete, `409` with history or last active administrator |
+| DELETE | `/api/empleados/:id` | sesión | Delete an employee with no `movimiento`/`pedido` rows. `400` on self-delete, `409` with history or if it would leave zero active administrators (even if the one being deleted is already inactive) |
 
 **Error format**: `{ "mensaje": "..." }` with status 400 (client), 401 (no auth), 404 (not found), 409 (conflict), 429 (too many login attempts), or 500 (server).
 
-**Auth**: `express-session` + cookie `connect.sid` (httpOnly, 1 h rolling). Login blocks for 15 min after 3 failed attempts (`429`). `requireAuth` guards API; page guard redirects protected `.html` to `/index.html`. Session user stored in `req.session.user`.
+**Auth**: `express-session` + cookie `connect.sid` (httpOnly, sameSite=lax, `secure` con `NODE_ENV=production` o `SESSION_SECURE=true`, 1 h rolling). Login blocks for 15 min after 3 failed attempts (`429`). `requireAuth` guards API; page guard redirects protected `.html` to `/index.html`. Session user stored in `req.session.user`.
 
 ## Frontend (static, served from `public/`)
 - `index.html` — **login real** → POST `/api/login` (redirects to `inventario.html` only on success)
@@ -147,7 +149,7 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 - `movimiento.html` — **real movements**: loads lotes from GET `/api/lotes`, posts to POST `/api/movimientos`, shows stock + lot available and the movement history
 - `pedido.html` — **real orders**: loads clients/products/lotes, multi-line order, live summary card, FIFO lot discount, factura, edit/delete pending orders, history with phase badge (Pendiente / En alistamiento / En salida / Entregado / Cancelado) and phase actions (**A alistamiento**, **A salida**, **Entregar**, **Cancelar**)
 - `reportes.html` — **reports and CSV**: date-range filter, sales KPIs, tables by product/client/day, downloads inventario/pedidos/movimientos CSV (blob fetch, redirects on 401)
-- `empleado.html` — **register employee with password** → POST `/api/empleados` + **list of employees** with **Editar / Cambiar contraseña / Activar-Desactivar / Eliminar** (`PATCH`, `PATCH …/clave`, `PATCH …/estado`, `DELETE`)
+- `empleado.html` — **register employee with password** → POST `/api/empleados` + **list of employees** with **Editar / Cambiar contraseña / Activar-Desactivar / Eliminar** (`PATCH`, `PATCH …/clave`, `PATCH …/estado`, `DELETE`). El `<select>` de cargo se carga dinámicamente desde `GET /api/cargos` (sin opciones hardcodeadas).
 - `js/app.js` — shared: `window.api(path, opts)` helper (redirects to login on 401 except `/login`), form validation (`data-rules`), accessible menu, `[data-logout]` handler
 
 ## Architecture Notes
@@ -164,7 +166,7 @@ ON CONFLICT (correo) DO UPDATE SET password_hash = EXCLUDED.password_hash;
 - **Orders**: `POST /api/pedidos` sells only from **valid lots** (`fecha_vencimiento >= today`) using FIFO by expiration. Each allocation creates a `salida` movement (`Pedido #<id> · <cliente>`), updates `producto.stock`, writes `detalle_pedido` and `factura`, and compensates on failure. `PATCH /api/pedidos/:id` edits a pending order by restoring its active salidas (entradas `Edición del pedido #<id>`), marking them `(anulado)` and reallocating; `DELETE /api/pedidos/:id` reverses and removes a pending order. `PATCH /api/pedidos/:id/estado` follows the `TRANSICIONES` map (`pendiente → alistamiento | cancelado`, `alistamiento → salida | cancelado`, `salida → entregado | cancelado`, final states closed) and returns `409` on invalid transitions; cancelling finds the order's active salida movements by motivo prefix and creates matching `entrada` movements to restore lot availability and stock. Inventory is discounted at order creation, not at delivery.
 - **Legacy endpoint**: `PATCH /api/productos/:id/stock` still exists but does **not** write a movement. `movimiento.html` no longer uses it; prefer `POST /api/movimientos` for auditable changes.
 - **Reports/CSV**: `rangoReporte()` validates `desde`/`hasta` (local-day boundaries `[desde, hasta+1)`), `agregarReportes()` aggregates in memory (cancelled orders excluded from totals), and `generarCSV()`/`enviarCSV()` produce UTF-8 BOM CSVs with `;`. Unit availability in the inventory CSV reuses `calcularDisponible()`.
-- **Employees**: `GET /api/empleados` maps `id_cargo` to the cargo name in memory (no PostgREST join). `PATCH /api/empleados/:id` updates data only, `/clave` re-hashes with bcrypt, `/estado` toggles `empleado.activo` and refuses self-deactivation or leaving zero active administrators, and `DELETE` refuses employees with `movimiento`/`pedido` history. Login rejects `activo === false` with `403`. The `activo` column is optional: the server detects it once and degrades gracefully (`409` with the SQL to run) so the rest of the module keeps working before the migration.
+- **Employees**: `GET /api/empleados` maps `id_cargo` to the cargo name in memory (no PostgREST join). `PATCH /api/empleados/:id` updates data only, `/clave` re-hashes with bcrypt, `/estado` toggles `empleado.activo` and refuses self-deactivation or leaving zero active administrators, and `DELETE` refuses employees with `movimiento`/`pedido` history or if it would leave zero active administrators (even if the one being deleted is already inactive). Login rejects `activo === false` with `403`. The `activo` column is optional: the server detects it once and degrades gracefully (`409` with the SQL to run) so the rest of the module keeps working before the migration.
 
 ## Common Gotchas
 1. **Missing `stock` column** → PATCH returns 500 with SQL to fix

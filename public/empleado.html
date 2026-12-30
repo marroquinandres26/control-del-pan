@@ -23,7 +23,7 @@
  <div class="field" data-rules="req" data-msg-req="Escriba los apellidos." data-demo="Escriba los apellidos."><label for="ape">Apellidos *</label><input id="ape" autocomplete="family-name" placeholder="Ej. Aguilar Marroquín"><p class="msg" role="alert"></p></div>
  <div class="field" data-rules="req,cedula" data-msg-req="Escriba la cédula." data-msg-cedula="La cédula debe tener entre 6 y 10 dígitos, sin puntos ni espacios." data-demo="La cédula debe tener entre 6 y 10 dígitos, sin puntos ni espacios."><label for="ced">Cédula de ciudadanía *</label><input id="ced" inputmode="numeric" placeholder="Solo números" aria-describedby="hc"><p class="hint" id="hc">6 a 10 dígitos, sin puntos.</p><p class="msg" role="alert"></p></div>
  <div class="field" data-rules="req,adult" data-msg-req="Indique la fecha de nacimiento." data-msg-adult="El empleado debe ser mayor de 18 años." data-demo="El empleado debe ser mayor de 18 años."><label for="fn">Fecha de nacimiento *</label><input id="fn" type="date"><p class="msg" role="alert"></p></div>
- <div class="field" data-rules="req" data-msg-req="Seleccione el cargo."><label for="car">Cargo *</label><select id="car"><option value="">Seleccione…</option><option>Administrador</option><option>Almacenista</option><option>Vendedor</option></select><p class="msg" role="alert"></p></div>
+ <div class="field" data-rules="req" data-msg-req="Seleccione el cargo."><label for="car">Cargo *</label><select id="car"><option value="">Seleccione…</option></select><p class="msg" role="alert"></p></div>
  <div class="field" data-rules="req,email" data-msg-req="Escriba el correo." data-msg-email="Escriba un correo válido."><label for="cor">Correo electrónico *</label><input id="cor" type="email" autocomplete="email" placeholder="nombre@empresa.com"><p class="msg" role="alert"></p></div>
  <div class="field" data-rules="req,min8" data-msg-req="Escriba una contraseña." data-msg-min8="La contraseña tiene mínimo 8 caracteres."><label for="clave">Contraseña *</label><input id="clave" type="password" autocomplete="new-password" aria-describedby="hc2"><p class="hint" id="hc2">Mínimo 8 caracteres. Se guarda cifrada.</p><p class="msg" role="alert"></p></div>
  <div class="actions full"><a class="btn sec" href="inventario.html">Cancelar</a><button class="btn pri" type="submit">Guardar empleado</button></div>
@@ -175,7 +175,7 @@
   var editando = null;
   var cambiandoClave = null;
   var yoId = null;
-  var cargosBase = ['Administrador', 'Almacenista', 'Vendedor'];
+
 
   function setErr(f, on, texto){
     if(!f) return;
@@ -293,8 +293,20 @@
     });
   }
 
-  function llenarCargos(actual){
-    var nombres = cargosBase.slice();
+  var cargosDisponibles = [];
+
+  function cargarCargos(){
+    return window.api('/api/cargos').then(function(data){
+      cargosDisponibles = (data && data.cargos) || [];
+      var nombres = cargosDisponibles.map(function(c){ return c.nombre; });
+      llenarCargos(null, nombres);
+    }).catch(function(err){
+      mensaje('No se pudieron cargar los cargos: ' + (err.message || err), true);
+    });
+  }
+
+  function llenarCargos(actual, nombres){
+    if(!nombres) nombres = [];
     if(actual && nombres.indexOf(actual) < 0) nombres.push(actual);
     empleados.forEach(function(e){
       if(e.cargo && nombres.indexOf(e.cargo) < 0) nombres.push(e.cargo);
@@ -316,7 +328,7 @@
     eCed.value = e.cedula || '';
     eFn.value = String(e.fecha_nacimiento || '').slice(0, 10);
     eCor.value = e.correo || '';
-    llenarCargos(e.cargo);
+    llenarCargos(e.cargo, cargosDisponibles.map(function(c){ return c.nombre; }));
     msgEditar.hidden = true;
     formEditar.querySelectorAll('.field').forEach(function(f){ setErr(f, false); });
     dlg.showModal();
@@ -438,9 +450,9 @@
 
   window.api('/me').then(function(res){
     yoId = res && res.usuario ? res.usuario.id_empleado : null;
-    return cargarEmpleados();
+    return Promise.all([cargarEmpleados(), cargarCargos()]);
   }).catch(function(){
-    return cargarEmpleados();
+    return Promise.all([cargarEmpleados(), cargarCargos()]);
   });
 })();
 </script>

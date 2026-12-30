@@ -16,6 +16,9 @@ const supabase = createClient(
 // Sesión: cookie httpOnly con 1 hora de inactividad. `rolling` renueva la
 // cookie en cada petición, así que una sesión sin actividad expira a la hora
 // y el usuario vuelve al inicio de sesión.
+// `secure` se activa automáticamente en NODE_ENV=production; usa
+// SESSION_SECURE=true para forzarla en despliegues detrás de proxy HTTPS
+// sin cambiar NODE_ENV (no romperá el desarrollo local en HTTP).
 const SESION_MAX_MS = 60 * 60 * 1000; // 1 hora
 app.use(session({
   secret: process.env.SESSION_SECRET || "control-del-pan-dev-secret-cambiar",
@@ -25,7 +28,7 @@ app.use(session({
   cookie: {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure: process.env.NODE_ENV === "production" || process.env.SESSION_SECURE === "true",
     maxAge: SESION_MAX_MS
   }
 }));
@@ -2625,6 +2628,17 @@ async function activosDelCargo(idCargo) {
   return (data || []).length;
 }
 
+/** Listar cargos disponibles (requiere sesión) */
+app.get("/api/cargos", requireAuth, async (req, res) => {
+  try {
+    const { data, error } = await supabase.from("cargo").select("id_cargo, nombre").order("nombre");
+    if (error) throw error;
+    res.json({ cargos: data || [] });
+  } catch (err) {
+    res.status(500).json({ mensaje: "Error al cargar cargos." });
+  }
+});
+
 /** Registrar empleado con contraseña (requiere sesión) */
 app.post("/api/empleados", requireAuth, async (req, res) => {
   try {
@@ -2867,18 +2881,21 @@ app.delete("/api/empleados/:id", requireAuth, async (req, res) => {
 
     if (/administrador/i.test(emp.cargo || "")) {
       const conActivo = await soportaActivoEmpleado();
-      let restantes;
+      let activosTotales;
       if (conActivo) {
-        restantes = await activosDelCargo(emp.id_cargo);
+        activosTotales = await activosDelCargo(emp.id_cargo);
       } else {
         const { data: admins, error } = await supabase
           .from("empleado")
           .select("id_empleado")
           .eq("id_cargo", emp.id_cargo);
         if (error) throw error;
-        restantes = (admins || []).length;
+        activosTotales = (admins || []).length;
       }
-      if (restantes <= 1 && emp.activo !== false) {
+      // Si el empleado a eliminar está activo, se resta 1 porque se va a borrar.
+      // Nunca debe quedar menos de 1 administrador activo (se necesita uno para ingresar).
+      const activosRestantes = activosTotales - (emp.activo !== false ? 1 : 0);
+      if (activosRestantes < 1) {
         return res.status(409).json({ mensaje: "Debe quedar al menos un administrador activo." });
       }
     }

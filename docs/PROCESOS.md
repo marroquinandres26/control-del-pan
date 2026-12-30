@@ -75,7 +75,7 @@ index.html
   → Supabase: empleado por correo (ilike, maybeSingle)
   → bcrypt.compare(clave, password_hash)
   → req.session.user = { id_empleado, nombres, apellidos, correo, id_cargo }
-  → Set-Cookie connect.sid (httpOnly, sameSite=lax, 1 h renovable)
+  → Set-Cookie connect.sid (httpOnly, sameSite=lax, secure si NODE_ENV=production o SESSION_SECURE=true, 1 h renovable)
   → redirección a inventario.html
 ```
 
@@ -111,6 +111,7 @@ El mensaje de error es **genérico** a propósito: no revela si el correo existe
 - **Límite de intentos:** 3 fallos para el mismo correo + IP bloquean 15 minutos (`429`). El contador vive en memoria del proceso y se limpia al iniciar sesión correctamente.
 - El bloqueo en memoria se reinicia al reiniciar el servidor. Si se necesita persistencia entre reinicios, habría que moverlo a una tabla o a un almacén compartido.
 - El `SESSION_SECRET` debe existir en `.env`; el valor de respaldo del código es solo para desarrollo.
+- La cookie de sesión usa `secure` cuando `NODE_ENV=production` o `SESSION_SECURE=true`: útil detrás de un proxy HTTPS sin cambiar `NODE_ENV` y sin romper el desarrollo local en HTTP.
 
 ---
 
@@ -652,10 +653,11 @@ En el panel, la columna **Acciones** incluye **Eliminar**, que pide confirmació
 | Acción | Endpoint | Reglas |
 |---|---|---|
 | Listar | `GET /api/empleados` | Sesión. Devuelve `cargo` resuelto y `activo` si la columna existe; nunca `password_hash` |
+| Cargos del formulario | `GET /api/cargos` | Sesión. El `<select>` de cargo en los formularios de registro y edición se llena dinámicamente con los cargos de la tabla `cargo` (ya no tiene opciones hardcodeadas) |
 | Editar datos | `PATCH /api/empleados/:id` | Nombres y apellidos de 1 a 100 caracteres, cédula de 6 a 10 dígitos, correo válido; `409` si correo o cédula ya existen; `404` si no existe |
 | Cambiar contraseña | `PATCH /api/empleados/:id/clave` | `{clave}` de mínimo 8 caracteres; se vuelve a cifrar con bcrypt; nunca se devuelve |
 | Activar / desactivar | `PATCH /api/empleados/:id/estado` | `{activo: true|false}`; no permite desactivar la propia cuenta (`400`) ni dejar sin administradores activos (`409`) |
-| Eliminar | `DELETE /api/empleados/:id` | Solo si no tiene movimientos ni pedidos; no permite eliminarse a sí mismo; conserva al menos un administrador activo; `409` si hay historial |
+| Eliminar | `DELETE /api/empleados/:id` | Solo si no tiene movimientos ni pedidos; no permite eliminarse a sí mismo; impide quedar con 0 administradores activos incluso si el que se elimina ya estaba inactivo (`409` si hay historial o si quedaría sin administradores activos) |
 
 **Alternativa al borrado:** un empleado con historial (movimientos o pedidos) no se elimina; se **desactiva**. El registro y su trazabilidad se conservan.
 
@@ -709,12 +711,13 @@ ALTER TABLE empleado ADD COLUMN IF NOT EXISTS activo BOOLEAN NOT NULL DEFAULT TR
 | GET | `/api/exportar/inventario.csv` | Sí | — | `200` CSV descargable |
 | GET | `/api/exportar/pedidos.csv` | Sí | — (query `desde`, `hasta`) | `200` CSV; `400` con fechas inválidas |
 | GET | `/api/exportar/movimientos.csv` | Sí | — (query `desde`, `hasta`) | `200` CSV; `400` con fechas inválidas |
+| GET | `/api/cargos` | Sí | — | `200 { cargos: [{id_cargo, nombre}] }` desde la tabla `cargo` |
 | GET | `/api/empleados` | Sí | — | `200 []` con `cargo` y `activo` |
 | POST | `/api/empleados` | Sí | `{nombres, apellidos, cedula, fecha_nacimiento, correo, clave, cargo}` | `201` |
 | PATCH | `/api/empleados/:id` | Sí | `{nombres?, apellidos?, cedula?, fecha_nacimiento?, correo?, cargo?}` | `200`; `404`; `409` si correo o cédula existen |
 | PATCH | `/api/empleados/:id/clave` | Sí | `{clave}` | `200`; `400` si es corta; `404` |
 | PATCH | `/api/empleados/:id/estado` | Sí | `{activo}` | `200`; `400` propia cuenta; `409` último administrador o columna ausente |
-| DELETE | `/api/empleados/:id` | Sí | — | `200`; `400` propia cuenta; `409` con historial o último administrador |
+| DELETE | `/api/empleados/:id` | Sí | — | `200`; `400` propia cuenta; `409` con historial o si quedaría sin administradores activos (incluso si ya está inactivo) |
 
 ---
 
@@ -755,7 +758,7 @@ Catálogo consolidado de lo que falta para operar en producción y seguir mejora
 | Tema | Estado actual | Acción recomendada |
 |---|---|---|
 | Despliegue | Solo corre en local (`npm start`, puerto 3000); no hay hosting, dominio ni gestor de procesos | Publicar en un proveedor (Render, Railway, Fly, VPS), definir `PORT`, usar PM2/systemd o el gestor del proveedor y `NODE_ENV=production` |
-| HTTPS y cookie `secure` | La cookie usa `secure: NODE_ENV === "production"`; sin HTTPS en producción el login no funcionaría | Servir detrás de HTTPS (plataforma o proxy reverso con certificado) y activar `NODE_ENV=production` |
+| HTTPS y cookie `secure` | `secure` se activa con `NODE_ENV=production` o `SESSION_SECURE=true`; sirve despliegues detrás de proxy HTTPS sin cambiar `NODE_ENV` y no rompe el desarrollo local en HTTP (cookie `secure` ✅ resuelta). Queda desplegar con HTTPS real y `trust proxy`. | Desplegar con HTTPS (plataforma o proxy reverso con certificado) y activar `trust proxy` |
 | Proxy reverso | No se configura `trust proxy`; detrás de un proxy la IP del límite de intentos sería la del proxy | Ejecutar `app.set("trust proxy", 1)` (o el valor del proveedor) al desplegar |
 | `SESSION_SECRET` | Hay un valor de respaldo en el código; el valor real está en `.env` (no versionado) | Usar un secreto largo y aleatorio por entorno y rotarlo si se filtra |
 | Sesiones | `express-session` con `MemoryStore` por defecto: se pierden al reiniciar y no escalan a varias instancias | Configurar un almacén persistente (Redis, tabla de Supabase u otro store compatible) |
